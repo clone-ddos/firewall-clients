@@ -12,7 +12,7 @@ and leaves it as soon as it stops. Access requires a (free) clone-DDOS subscript
 
 | Firewall | How | Folder | Status |
 |---|---|---|---|
-| Linux (ipset/iptables, nftables) | `cddos-feed` client, systemd timer | [`linux/`](linux/) | in progress |
+| Linux (ipset/iptables) | `cddos-feed` client, systemd timer | [`linux/`](linux/) | testing |
 | OpenWrt | banIP custom feed | [`openwrt/`](openwrt/) | planned |
 | MikroTik RouterOS | `.rsc` script + scheduler | [`mikrotik/`](mikrotik/) | planned |
 | Windows Firewall | PowerShell scheduled task | [`windows/`](windows/) | planned |
@@ -22,6 +22,10 @@ and leaves it as soon as it stops. Access requires a (free) clone-DDOS subscript
 | Palo Alto | External Dynamic List (no install) | [`docs/paloalto/`](docs/paloalto/) | planned |
 | Sophos Firewall | Third-party threat feed (no install) | [`docs/sophos/`](docs/sophos/) | planned |
 | Check Point | Custom Intelligence Feed (CSV) | [`docs/checkpoint/`](docs/checkpoint/) | planned |
+
+## Protocol
+
+All exchanges (download, status report, what the subscriber sees): [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## Principles
 

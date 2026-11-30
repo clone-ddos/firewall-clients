@@ -1,0 +1,5 @@
+# /etc/cddos-feed/feed.conf — root only (600): the URL contains your personal key.
+# Your device URL, from https://clone-ddos.org/account/feeds (one URL per device).
+FEED_URL='https://feeds.clone-ddos.org/v1/<your-key>/blocklist.txt'
+# Interface towards the Internet (default: the interface of the default route).
+#WAN_IF=eth0

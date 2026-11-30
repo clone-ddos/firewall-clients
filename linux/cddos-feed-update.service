@@ -1,0 +1,9 @@
+[Unit]
+Description=clone-DDOS blocklist — download, load and report
+Requisite=cddos-feed.service
+After=cddos-feed.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cddos-feed update
+TimeoutStartSec=55

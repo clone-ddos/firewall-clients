@@ -1,0 +1,14 @@
+[Unit]
+Description=clone-DDOS blocklist — firewall rules (ipset + iptables chain CDDOS_FEED)
+Documentation=https://github.com/clone-ddos/firewall-clients
+After=network-online.target iptables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/cddos-feed start
+ExecStop=/usr/local/bin/cddos-feed stop
+
+[Install]
+WantedBy=multi-user.target
