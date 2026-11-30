@@ -60,7 +60,7 @@ update() {
     etag=$(cat "$STATE/etag" 2>/dev/null)
     [ -n "$etag" ] && cond=(-H "If-None-Match: $etag")
     code=$(curl -sS --max-time 30 -A "cddos-feed/$VERSION" -D "$hdr" -o "$tmp" -w '%{http_code}' \
-                "${cond[@]}" "$FEED_URL") || code=000
+                ${cond[@]+"${cond[@]}"} "$FEED_URL") || code=000
     case "$code" in
       304) log "list unchanged (304)";;
       200)
