@@ -47,7 +47,7 @@ Optional, sent by the clone-DDOS clients (commercial firewalls cannot send it: o
   "entries": 1817,
   "loaded_at": "2026-11-30T14:55:02Z",
   "rejected_packets": 12,
-  "blocks": [ {"ip": "45.148.10.188", "src": "10.0.22.50", "port": 443, "hits": 3} ]
+  "blocks": [ {"ip": "45.148.10.188", "src": "192.168.1.50", "port": 443, "hits": 3} ]
 }
 ```
 
