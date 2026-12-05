@@ -25,7 +25,7 @@
 import hashlib, ipaddress, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from collections import Counter
 
-VERSION = '0.2.0'
+VERSION = '0.2.1'
 CONF = '/etc/cddos-feed-server/feed.conf'
 STATE = '/var/lib/cddos-feed-server'
 LOG = '/var/log/cddos-feed-server.log'
@@ -148,9 +148,12 @@ def parse(txt, allow):
 
 def read_hits():
     cur = os.path.join(STATE, 'journal.cursor')
+    # --cursor-file seul : journalctl refuse de le combiner avec --since. Sans fichier, il lit le journal noyau depuis le
+    # démarrage (seules nos lignes CDDOS_FEED_* sont retenues), puis écrit le curseur ; les passages suivants repartent de là.
     args = ['journalctl', '-k', '-o', 'cat', '--no-pager', '--grep', 'CDDOS_FEED_(OBS|BLK)', f'--cursor-file={cur}']
-    if not os.path.exists(cur): args.append('--since=-2min')
-    out = subprocess.run(args, capture_output=True, text=True, timeout=60).stdout
+    r = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    if r.returncode not in (0, 1): log('journalctl: ' + r.stderr.strip()[:200])
+    out = r.stdout
     c = Counter()
     for l in out.splitlines():
         m = re.search(r'CDDOS_FEED_(OBS|BLK): .*?SRC=(\S+) .*?PROTO=(\w+)(?: .*?DPT=(\d+))?', l)
