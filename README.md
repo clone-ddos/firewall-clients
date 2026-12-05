@@ -12,7 +12,8 @@ and leaves it as soon as it stops. Access requires a (free) clone-DDOS subscript
 
 | Firewall | How | Folder | Status |
 |---|---|---|---|
-| Linux (ipset/iptables) | `cddos-feed` client, systemd timer | [`linux/`](linux/) | testing |
+| Linux router / gateway (ipset/iptables) | `cddos-feed` client, systemd timer | [`linux/`](linux/) | testing |
+| Linux server (nftables) | `cddos-feed-server` client, incoming connections, observe mode first | [`linux-server/`](linux-server/) | testing |
 | OpenWrt | banIP custom feed | [`openwrt/`](openwrt/) | planned |
 | MikroTik RouterOS | `.rsc` script + scheduler | [`mikrotik/`](mikrotik/) | planned |
 | Windows Firewall | PowerShell scheduled task | [`windows/`](windows/) | planned |

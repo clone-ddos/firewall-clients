@@ -1,0 +1,12 @@
+# cddos-feed-server — /etc/cddos-feed-server/feed.conf
+# Your device URL, from your clone-DDOS subscription page (Devices tab)
+FEED_URL=https://feeds.clone-ddos.org/v1/<key>/blocklist.txt
+# observe = log what would be blocked, without blocking (recommended for the first days) · block · off
+MODE=observe
+# Ports your server exposes (comma-separated, ranges allowed). Empty = all ports. PORTS_UDP=none = UDP not filtered.
+PORTS_TCP=22,80,443
+PORTS_UDP=none
+# Addresses never filtered (your own, partners, monitoring…), in addition to private ranges
+ALLOW=
+# Optional: existing nftables sets whose addresses are never filtered, separated by ";" (e.g. inet webmin_acl allowed_ip)
+ALLOW_NFT_SETS=

@@ -1,0 +1,8 @@
+[Unit]
+Description=clone-DDOS blocklist for this server (nftables) — /etc/cddos-feed-server/feed.conf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cddos-feed-server

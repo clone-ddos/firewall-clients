@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  cddos-feed-server — clone-DDOS blocklist client for Linux SERVERS (nftables)
+#  https://github.com/clone-ddos/firewall-clients · MIT
+#
+#  The router client (../linux, ipset/iptables) blocks traffic GOING TO listed addresses (LAN devices, router).
+#  This client protects a server: it filters NEW INCOMING connections FROM listed addresses, optionally only on
+#  the ports your server really exposes (PORTS_TCP / PORTS_UDP), in its own nftables table `inet cddos_feed`.
+#  Nothing else in your firewall is touched; outgoing traffic is never filtered.
+#
+#  Run every minute by cddos-feed-server.timer. Configuration: /etc/cddos-feed-server/feed.conf
+#    FEED_URL=https://feeds.clone-ddos.org/v1/<key>/blocklist.txt
+#    MODE=observe | block | off      observe = log what WOULD be blocked, without blocking (start with it)
+#    PORTS_TCP=22,80,443             empty = all TCP ports
+#    PORTS_UDP=53                    empty = all UDP ports ; "none" = do not filter UDP
+#    ALLOW=192.0.2.10,198.51.100.0/24   never filtered (your own addresses, partners…), in addition to private ranges
+#    ALLOW_NFT_SETS=inet webmin_acl allowed_ip   optional: existing nftables sets whose addresses are never filtered
+#
+#  cddos-feed-server            one cycle: download (ETag/304), load atomically, apply MODE, send the status report
+#  cddos-feed-server status     show mode, entries, counters
+#  cddos-feed-server stop       remove the table (firewall back to its previous state)
+#
+#  Exchanges with clone-DDOS: docs/PROTOCOL.md. Local log: /var/log/cddos-feed-server.log
+# =============================================================================
+import hashlib, ipaddress, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+from collections import Counter
+
+VERSION = '0.2.0'
+CONF = '/etc/cddos-feed-server/feed.conf'
+STATE = '/var/lib/cddos-feed-server'
+LOG = '/var/log/cddos-feed-server.log'
+NFT = '/usr/sbin/nft' if os.path.exists('/usr/sbin/nft') else 'nft'
+T = 'inet cddos_feed'
+UA = 'cddos-feed-server/' + VERSION
+PRIVATE = [ipaddress.ip_network(n) for n in ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+                                             '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/3')]
+
+
+def log(msg):
+    line = time.strftime('%Y-%m-%d %H:%M:%S ') + msg
+    try:
+        with open(LOG, 'a') as f: f.write(line + '\n')
+    except OSError: pass
+    if sys.stdout.isatty(): print(line)
+
+
+def conf():
+    c = {'FEED_URL': '', 'MODE': 'observe', 'PORTS_TCP': '', 'PORTS_UDP': '', 'ALLOW': '', 'ALLOW_NFT_SETS': ''}
+    for l in open(CONF):
+        if '=' in l and not l.lstrip().startswith('#'):
+            k, v = l.split('=', 1); c[k.strip()] = v.strip().strip('"\'')
+    if not re.match(r'^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$', c['FEED_URL']):
+        log('FEED_URL missing or invalid in ' + CONF); sys.exit(1)
+    if c['MODE'] not in ('observe', 'block', 'off'): c['MODE'] = 'observe'
+    return c
+
+
+def nft(*args, inp=None):
+    return subprocess.run([NFT, *args], input=inp, capture_output=True, text=True, timeout=30)
+
+
+def ports(s):
+    s = s.replace(' ', '')
+    if s.lower() == 'none': return None
+    return [p for p in s.split(',') if re.match(r'^\d{1,5}(-\d{1,5})?$', p)]
+
+
+def allowed(c):
+    nets = list(PRIVATE)
+    for a in filter(None, (x.strip() for x in c['ALLOW'].split(','))):
+        try: nets.append(ipaddress.ip_network(a, strict=False))
+        except ValueError: log('ALLOW: ignored ' + a)
+    for spec in filter(None, (x.strip() for x in c['ALLOW_NFT_SETS'].split(';'))):
+        out = nft('list', 'set', *spec.split()).stdout
+        for a in re.findall(r'\d+\.\d+\.\d+\.\d+(?:/\d+)?', out): nets.append(ipaddress.ip_network(a, strict=False))
+    return [n for n in nets if n.version == 4]
+
+
+def build_table(c, mode):
+    """(Re)create the table: allow set, feed set (kept if present), input chain with the rules of MODE."""
+    tcp, udp = ports(c['PORTS_TCP']), ports(c['PORTS_UDP'])
+    pfx, verdict = ('CDDOS_FEED_BLK: ', ' drop') if mode == 'block' else ('CDDOS_FEED_OBS: ', '')
+    rules = []
+    for proto, pl in (('tcp', tcp), ('udp', udp)):
+        if pl is None: continue
+        dport = f' {proto} dport {{ {", ".join(pl)} }}' if pl else f' meta l4proto {proto}'
+        rules.append(f'ip saddr @feed_ips{dport} limit rate 50/second burst 100 packets log prefix "{pfx}" level info')
+        rules.append(f'ip saddr @feed_ips{dport} counter{verdict}')
+    tx = f'add table {T}\n'
+    tx += f'add set {T} feed_ips {{ type ipv4_addr ; flags interval ; }}\n'
+    tx += f'add set {T} allow_ips {{ type ipv4_addr ; flags interval ; }}\n'
+    tx += f'add chain {T} input {{ type filter hook input priority -5 ; policy accept ; }}\n'
+    tx += f'flush chain {T} input\n'
+    tx += f'add rule {T} input iifname "lo" return\n'
+    tx += f'add rule {T} input ct state established,related return\n'
+    tx += f'add rule {T} input ip saddr @allow_ips return\n'
+    for r in rules: tx += f'add rule {T} input {r}\n'
+    # rebuilt only when the rules change (or the table disappeared, e.g. firewall reload): counters are kept otherwise
+    sig_f, sig = os.path.join(STATE, 'rules.sig'), hashlib.sha1(tx.encode()).hexdigest()
+    if nft('list', 'chain', *T.split(), 'input').returncode == 0 and os.path.exists(sig_f) and open(sig_f).read() == sig: return
+    r = nft('-f', '-', inp=tx)
+    if r.returncode: log('nftables refused the rules: ' + r.stderr.strip()[:300]); sys.exit(1)
+    open(sig_f, 'w').write(sig)
+    log(f'rules set: mode {mode}, TCP ports {c["PORTS_TCP"] or "all"}, UDP ports {c["PORTS_UDP"] or "all"}')
+
+
+def load_set(name, nets):
+    tx = f'flush set {T} {name}\n'
+    nets = [str(n) for n in nets]
+    for i in range(0, len(nets), 2000):
+        tx += f'add element {T} {name} {{ ' + ', '.join(nets[i:i + 2000]) + ' }\n'
+    r = nft('-f', '-', inp=tx)
+    if r.returncode: log(f'loading {name} refused (previous content kept): ' + r.stderr.strip()[:300]); return False
+    return True
+
+
+def fetch(url):
+    etag_f, body_f = os.path.join(STATE, 'etag'), os.path.join(STATE, 'list.txt')
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    if os.path.exists(etag_f) and os.path.exists(body_f): req.add_header('If-None-Match', open(etag_f).read().strip())
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            txt = r.read().decode('utf-8', 'replace')
+            if not txt.startswith('# clone-DDOS blocklist'):
+                log('download rejected: not a clone-DDOS list (previous list kept)'); return None
+            open(body_f, 'w').write(txt)
+            if r.headers.get('ETag'): open(etag_f, 'w').write(r.headers['ETag'])
+            return txt
+    except urllib.error.HTTPError as e:
+        if e.code != 304: log(f'download refused: HTTP {e.code} (previous list kept)')
+    except Exception as e:
+        log(f'download failed: {e} (previous list kept)')
+    return None
+
+
+def parse(txt, allow):
+    nets, bad, skipped = [], 0, 0
+    for l in txt.splitlines():
+        l = l.split('#', 1)[0].strip()
+        if not l: continue
+        try: n = ipaddress.ip_network(l, strict=False)
+        except ValueError: bad += 1; continue
+        if n.version != 4: continue
+        if any(n.overlaps(a) for a in allow): skipped += 1; continue
+        nets.append(n)
+    return list(ipaddress.collapse_addresses(nets)), bad, skipped
+
+
+def read_hits():
+    cur = os.path.join(STATE, 'journal.cursor')
+    args = ['journalctl', '-k', '-o', 'cat', '--no-pager', '--grep', 'CDDOS_FEED_(OBS|BLK)', f'--cursor-file={cur}']
+    if not os.path.exists(cur): args.append('--since=-2min')
+    out = subprocess.run(args, capture_output=True, text=True, timeout=60).stdout
+    c = Counter()
+    for l in out.splitlines():
+        m = re.search(r'CDDOS_FEED_(OBS|BLK): .*?SRC=(\S+) .*?PROTO=(\w+)(?: .*?DPT=(\d+))?', l)
+        if m: c[(m.group(2), int(m.group(4) or 0), m.group(1))] += 1
+    return c
+
+
+def report(url, sha1, entries, hits, mode):
+    blocks = [{'ip': ip, 'src': '', 'port': p, 'hits': n} for (ip, p, md), n in hits.most_common(1000) if md == 'BLK']
+    body = {'client': UA, 'list_sha1': sha1, 'entries': entries, 'mode': mode,
+            'loaded_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'blocks': blocks,
+            'rejected_packets': sum(n for (_, _, md), n in hits.items() if md == 'BLK')}
+    req = urllib.request.Request(url[:-len('/blocklist.txt')] + '/report', data=json.dumps(body).encode(), method='POST',
+                                 headers={'Content-Type': 'application/json', 'User-Agent': UA})
+    try: urllib.request.urlopen(req, timeout=20).read()
+    except Exception as e: log(f'status report not sent: {e}')
+
+
+def stop():
+    nft('delete', 'table', *T.split()); log('stopped: table inet cddos_feed removed')
+    for f in ('rules.sig', 'loaded.sha1'):
+        try: os.remove(os.path.join(STATE, f))
+        except OSError: pass
+
+
+def status():
+    out = nft('list', 'table', *T.split()).stdout
+    if not out: print('not running (no table inet cddos_feed)'); return
+    mode = 'block' if 'CDDOS_FEED_BLK' in out else 'observe'
+    n = len(re.findall(r'\d+\.\d+\.\d+\.\d+', out.split('set allow_ips')[0]))
+    print(f'mode: {mode} · list entries: {n}')
+    for m in re.finditer(r'((?:tcp|udp) dport[^\n]*?|meta l4proto \w+[^\n]*?)counter packets (\d+)', out): print('  ', m.group(0).strip())
+
+
+def main():
+    if os.geteuid() != 0: print('run as root'); sys.exit(1)
+    if 'stop' in sys.argv[1:]: stop(); return
+    if 'status' in sys.argv[1:]: status(); return
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    c = conf()
+    if c['MODE'] == 'off':
+        if nft('list', 'table', *T.split()).returncode == 0: stop()
+        for f in ('rules.sig', 'loaded.sha1'):
+            try: os.remove(os.path.join(STATE, f))
+            except OSError: pass
+        return
+    allow = allowed(c)
+    build_table(c, c['MODE'])
+    load_set('allow_ips', ipaddress.collapse_addresses(allow))
+    txt = fetch(c['FEED_URL'])
+    body_f = os.path.join(STATE, 'list.txt')
+    if txt is None and os.path.exists(body_f): txt = open(body_f).read()
+    sha1, entries = None, 0
+    if txt is not None:
+        sha1 = hashlib.sha1(txt.encode()).hexdigest()
+        nets, bad, skipped = parse(txt, allow)
+        entries = len(nets)
+        stamp = os.path.join(STATE, 'loaded.sha1')
+        key = sha1 + str(sorted(map(str, allow)))
+        empty = 'elements' not in nft('list', 'set', *T.split(), 'feed_ips').stdout
+        if empty or not (os.path.exists(stamp) and open(stamp).read() == key):
+            if load_set('feed_ips', nets):
+                open(stamp, 'w').write(key)
+                log(f'list loaded: {entries} entries (allow-listed: {skipped}, invalid: {bad}) · mode {c["MODE"]}')
+    hits = read_hits()
+    if hits:
+        tot = Counter()
+        for (ip, _, md), n in hits.items(): tot[ip] += n
+        log(('BLOCKED' if c['MODE'] == 'block' else 'OBSERVED (not blocked)') + ': ' +
+            ', '.join(f'{ip} x{n}' for ip, n in tot.most_common(15)) + ' | ports ' + ', '.join(sorted({str(p) for (_, p, _) in hits})))
+    report(c['FEED_URL'], sha1, entries, hits, c['MODE'])
+
+
+if __name__ == '__main__':
+    main()
