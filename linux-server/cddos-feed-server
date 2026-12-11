@@ -19,13 +19,14 @@
 #  cddos-feed-server            one cycle: download (ETag/304), load atomically, apply MODE, send the status report
 #  cddos-feed-server status     show mode, entries, counters
 #  cddos-feed-server stop       remove the table (firewall back to its previous state)
+#  cddos-feed-server block | observe | off   switch MODE in the configuration and apply it now
 #
 #  Exchanges with clone-DDOS: docs/PROTOCOL.md. Local log: /var/log/cddos-feed-server.log
 # =============================================================================
 import hashlib, ipaddress, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from collections import Counter
 
-VERSION = '0.2.1'
+VERSION = '0.3.0'
 CONF = '/etc/cddos-feed-server/feed.conf'
 STATE = '/var/lib/cddos-feed-server'
 LOG = '/var/log/cddos-feed-server.log'
@@ -191,6 +192,13 @@ def status():
 def main():
     if os.geteuid() != 0: print('run as root'); sys.exit(1)
     if 'stop' in sys.argv[1:]: stop(); return
+    for m in ('block', 'observe', 'off'):
+        if m in sys.argv[1:]:   # change MODE in feed.conf, then run one cycle right away
+            txt = open(CONF).read()
+            txt = re.sub(r'(?m)^MODE=.*$', 'MODE=' + m, txt) if re.search(r'(?m)^MODE=', txt) else txt + '\nMODE=' + m + '\n'
+            with open(CONF, 'w') as f: f.write(txt)
+            log('mode set to ' + m + ' (command line)'); print('mode: ' + m)
+            break
     if 'status' in sys.argv[1:]: status(); return
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     c = conf()

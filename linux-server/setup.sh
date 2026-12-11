@@ -1,0 +1,151 @@
+#!/bin/bash
+# =============================================================================
+#  cddos-feed-server — one-command setup for Linux servers / VPS
+#  https://github.com/clone-ddos/firewall-clients · MIT
+#
+#  As root, paste the command shown in your clone-DDOS subscriber area:
+#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh \
+#      | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+#
+#  The script does everything else:
+#    1. checks the system (distribution, nftables, Python 3, systemd) and installs what is missing;
+#    2. finds the ports your server really exposes to the internet (listening on a public address);
+#    3. finds the address you are connected from (SSH) and puts it on the allowlist: never filtered;
+#    4. downloads and installs the client, starts it in OBSERVATION mode (nothing is blocked yet).
+#  Then, after a day or two:  cddos-feed-server block   (back: cddos-feed-server observe / off)
+#
+#  Options:  --dry-run  show what would be done, change nothing
+#            --tcp 22,443 / --udp 53|none   force the ports instead of detecting them
+# =============================================================================
+set -uo pipefail
+RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server"
+URL=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
+while [ $# -gt 0 ]; do case "$1" in
+    --dry-run) DRY=1; shift;;
+    --yes|-y) YES=1; shift;;
+    --tcp) TCP="$2"; FORCE_TCP=1; shift 2;;
+    --udp) UDP="$2"; FORCE_UDP=1; shift 2;;
+    https://*) URL="$1"; shift;;
+    *) echo "usage: setup.sh '<your device URL>' [--dry-run] [--yes] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
+
+case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
+say()  { if [ "$FR" = 1 ]; then echo "$1"; else echo "$2"; fi; }
+ok()   { say "  ✓ $1" "  ✓ $2"; }
+die()  { say "  ✗ $1" "  ✗ $2"; exit 1; }
+# Questions : lues sur le terminal (/dev/tty), même quand le script arrive par « curl | bash ». Sans terminal ou avec --yes :
+# réponse par défaut. ask "question FR" "question EN" -> 0 = oui
+TTY=0; [ "$YES" = 0 ] && [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null && TTY=1
+ask() {
+    [ "$TTY" = 1 ] || return 0
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [O/n] ' "$1"; else printf '  ? %s [Y/n] ' "$2"; fi
+    read -r r </dev/tty || r=""
+    case "$r" in n|N|non|no|No|Non) return 1;; *) return 0;; esac
+}
+edit() {  # edit "libellé FR" "label EN" valeur -> nouvelle valeur (Entrée = garder)
+    [ "$TTY" = 1 ] || { echo "$3"; return; }
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [%s] (Entrée pour garder) ' "$1" "$3" >/dev/tty; else printf '  ? %s [%s] (Enter to keep) ' "$2" "$3" >/dev/tty; fi
+    read -r r </dev/tty || r=""
+    echo "${r:-$3}" | tr -d ' '
+}
+
+say "clone-DDOS — installation de la protection du serveur" "clone-DDOS — server protection setup"
+[ "$DRY" = 1 ] && say "(simulation : rien ne sera modifié)" "(dry run: nothing will be changed)"
+
+# ── 0. root + device URL ─────────────────────────────────────────────────────
+[ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
+echo "$URL" | grep -Eq '^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$' \
+    || die "adresse de liste manquante ou invalide : copiez la commande complète depuis votre espace abonné" \
+           "missing or invalid list address: copy the full command from your subscriber area"
+
+# ── 1. system ────────────────────────────────────────────────────────────────
+say "1. Système" "1. System"
+. /etc/os-release 2>/dev/null || true
+ok "${PRETTY_NAME:-Linux inconnu}" "${PRETTY_NAME:-unknown Linux}"
+command -v systemctl >/dev/null && command -v journalctl >/dev/null || die "systemd est nécessaire" "systemd is required"
+PM=""; for p in dnf yum apt-get zypper; do command -v $p >/dev/null && { PM=$p; break; }; done
+need=()
+command -v nft >/dev/null || need+=(nftables)
+if command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)'; then :; else need+=(python3); fi
+command -v ss >/dev/null || need+=(iproute2)
+if [ ${#need[@]} -gt 0 ]; then
+    [ -n "$PM" ] || die "à installer : ${need[*]} (gestionnaire de paquets introuvable)" "to install: ${need[*]} (no package manager found)"
+    pk=(); for n in "${need[@]}"; do case "$n:$PM" in iproute2:dnf|iproute2:yum|iproute2:zypper) pk+=(iproute);; *) pk+=("$n");; esac; done
+    say "  manquant : ${pk[*]}" "  missing: ${pk[*]}"
+    ask "Installer ${pk[*]} avec $PM ?" "Install ${pk[*]} with $PM?" \
+        || die "installez-les vous-même ($PM install ${pk[*]}), puis relancez la commande" "install them yourself ($PM install ${pk[*]}), then run the command again"
+    if [ "$DRY" = 0 ]; then
+        [ "$PM" = apt-get ] && apt-get update -qq
+        $PM install -y -q "${pk[@]}" >/dev/null 2>&1 || die "échec de l'installation de ${pk[*]}" "could not install ${pk[*]}"
+    fi
+fi
+if [ "$DRY" = 1 ]; then
+    command -v nft >/dev/null && nft list tables >/dev/null 2>&1 && ok "nftables présent" "nftables present"
+else
+    nft add table inet cddos_setup_test 2>/dev/null && nft delete table inet cddos_setup_test 2>/dev/null \
+        && ok "nftables fonctionne" "nftables works" \
+        || die "nftables ne fonctionne pas sur ce noyau (système trop ancien ?)" "nftables does not work on this kernel (system too old?)"
+fi
+ok "Python 3, systemd" "Python 3, systemd"
+systemctl is-active -q firewalld 2>/dev/null && ok "firewalld actif : conservé tel quel (table séparée)" "firewalld active: left as is (separate table)"
+command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q active && ok "ufw actif : conservé tel quel (table séparée)" "ufw active: left as is (separate table)"
+
+# ── 2. exposed ports ─────────────────────────────────────────────────────────
+say "2. Ports ouverts sur Internet" "2. Ports open to the internet"
+# a port counts if it listens on a public address (0.0.0.0, ::, or a non-private IP); loopback / private binds are ignored
+ports() {  # $1 = t | u
+    ss -Hl"$1"n 2>/dev/null | awk '{print $4}' | sed -E 's/%[^:]*:/:/' | while read -r a; do
+        p="${a##*:}"; h="${a%:*}"; h="${h#[}"; h="${h%]}"
+        case "$h" in 127.*|::1|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|169.254.*|fe80*|fd*|fc*) continue;; esac
+        [ "$p" -ge 32768 ] && continue                                   # ephemeral ports (RPC helpers…)
+        [ "$1" = u ] && { [ "$p" = 68 ] || [ "$p" = 546 ] || [ "$p" = 5353 ]; } && continue   # DHCP / mDNS clients
+        echo "$p"
+    done | sort -n -u | paste -sd, -
+}
+[ "$FORCE_TCP" = 1 ] || TCP="$(ports t)"
+[ "$FORCE_UDP" = 1 ] || UDP="$(ports u)"
+[ -n "$TCP" ] || TCP=22
+[ -n "$UDP" ] || UDP=none
+ok "TCP : $TCP" "TCP: $TCP"
+ok "UDP : $UDP" "UDP: $UDP"
+say "  seuls ces ports seront protégés ; vous pouvez corriger les listes :" "  only these ports will be protected; you can correct the lists:"
+TCP="$(edit "ports TCP" "TCP ports" "$TCP")"
+UDP="$(edit "ports UDP (none = aucun)" "UDP ports (none = no UDP)" "$UDP")"
+
+# ── 3. your own address ──────────────────────────────────────────────────────
+say "3. Votre adresse de connexion (jamais filtrée)" "3. Your connection address (never filtered)"
+ALLOW=""
+# only YOUR session: SSH_CONNECTION / SSH_CLIENT, or `who -m` when sudo dropped them (never other established
+# connections: a brute-force attempt in progress must not end up on the allowlist)
+SSH_CONNECTION="${SSH_CONNECTION:-}"; SSH_CLIENT="${SSH_CLIENT:-}"; SELF=" $(hostname -I 2>/dev/null) "
+cands="${SSH_CONNECTION%% *} ${SSH_CLIENT%% *} $(who -m 2>/dev/null | sed -nE 's/.*\(([0-9a-fA-F.:]+)\).*/\1/p')"
+for ip in $cands; do
+    case "$SELF" in *" $ip "*) continue;; esac   # never one of this server's own addresses
+    case "$ip" in ""|127.*|::1|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) continue;; esac
+    case ",$ALLOW," in *",$ip,"*) ;; *) ALLOW="${ALLOW:+$ALLOW,}$ip";; esac
+done
+if [ -n "$ALLOW" ]; then ok "$ALLOW" "$ALLOW"; else say "  (aucune adresse publique détectée : réseau privé ou console)" "  (no public address found: private network or console)"; fi
+
+# ── 4. install ───────────────────────────────────────────────────────────────
+say "4. Installation" "4. Install"
+if [ "$DRY" = 1 ]; then
+    say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0
+fi
+ask "Installer la protection maintenant (mode observation, rien n'est bloqué) ?" "Install the protection now (observation mode, nothing is blocked)?" \
+    || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+for f in cddos-feed-server cddos-feed-server.service cddos-feed-server.timer feed.conf.example install.sh; do
+    curl -fsSL "$RAW/$f" -o "$TMP/$f" || die "téléchargement impossible : $RAW/$f" "download failed: $RAW/$f"
+done
+chmod 755 "$TMP/install.sh" "$TMP/cddos-feed-server"
+new=1; [ -f /etc/cddos-feed-server/feed.conf ] && new=0
+bash "$TMP/install.sh" --url "$URL" --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
+if [ "$new" = 1 ] && [ -n "$ALLOW" ]; then sed -i "s#^ALLOW=.*#ALLOW=$ALLOW#" /etc/cddos-feed-server/feed.conf; /usr/local/bin/cddos-feed-server >/dev/null 2>&1; fi
+[ "$new" = 0 ] && say "  configuration existante conservée (/etc/cddos-feed-server/feed.conf)" "  existing configuration kept (/etc/cddos-feed-server/feed.conf)"
+ok "installé, mode OBSERVATION : rien n'est bloqué, ce qui l'aurait été est noté" "installed, OBSERVATION mode: nothing is blocked, what would be is logged"
+/usr/local/bin/cddos-feed-server status | sed 's/^/    /'
+echo
+say "Ensuite :" "Next:"
+say "  • votre espace abonné indiquera cet équipement comme actif d'ici quelques minutes" "  • your subscriber area will show this device as active within a few minutes"
+say "  • ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log" "  • what would have been blocked: tail -f /var/log/cddos-feed-server.log"
+say "  • après un jour ou deux, pour bloquer : cddos-feed-server block" "  • after a day or two, to block: cddos-feed-server block"
+say "  • revenir en arrière : cddos-feed-server observe  ·  tout arrêter : cddos-feed-server off" "  • go back: cddos-feed-server observe  ·  stop everything: cddos-feed-server off"

@@ -17,7 +17,20 @@ LAN), use [`../linux-router`](../linux-router) instead.
 
 nftables (`nft`), Python 3.6+, systemd with journald. Tested on AlmaLinux / CentOS Stream 10.
 
-## Install
+## Install (one command)
+
+As root, paste the command shown in your clone-DDOS subscriber area (Devices tab):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+```
+
+`setup.sh` checks the system and asks before installing missing packages (nftables, Python 3), detects the ports
+your server exposes (you can correct them), allowlists the address you are connected from, then installs the client
+in observation mode. Options: `--dry-run` (change nothing), `--yes` (no questions), `--tcp` / `--udp` (force ports).
+Then: `cddos-feed-server block` (or `observe`, `off`).
+
+## Manual install
 
 ```sh
 git clone https://github.com/clone-ddos/firewall-clients.git
