@@ -89,7 +89,7 @@ ip link show "$WAN" >/dev/null 2>&1 || die "interface introuvable : $WAN" "inter
 # ── 3. install ───────────────────────────────────────────────────────────────
 say "3. Installation" "3. Install"
 [ "$DRY" = 1 ] && { say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0; }
-say "  le blocage est immédiat : le trafic du réseau vers les adresses listées sera refusé" "  blocking starts immediately: traffic from the network to listed addresses will be refused"
+say "  rien n'est bloqué tant que vous n'avez pas activé la liste dans votre espace abonné" "  nothing is blocked until you activate the list in your subscriber area"
 ask "Installer maintenant ?" "Install now?" || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 for f in cddos-feed cddos-feed.service cddos-feed-update.service cddos-feed-update.timer install.sh; do
@@ -101,6 +101,7 @@ ok "installé" "installed"
 /usr/local/bin/cddos-feed status 2>/dev/null | sed 's/^/    /'
 echo
 say "Ensuite :" "Next:"
-say "  • votre espace abonné indiquera cet équipement comme actif d'ici quelques minutes" "  • your subscriber area will show this device as active within a few minutes"
+say "  • d'ici une minute, cet équipement apparaît dans votre espace abonné ; il démarre sans liste" "  • within a minute this device shows in your subscriber area; it starts without a list"
+say "  • vérifiez-le là-bas, puis cliquez sur « activer la liste » : le blocage commence au relevé suivant" "  • check it there, then click “activate list”: blocking starts at the next fetch"
 say "  • état : cddos-feed status  ·  journal : journalctl -t cddos-feed" "  • status: cddos-feed status  ·  log: journalctl -t cddos-feed"
 say "  • tout arrêter : systemctl stop cddos-feed" "  • stop everything: systemctl stop cddos-feed"

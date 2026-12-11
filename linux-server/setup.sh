@@ -145,7 +145,8 @@ ok "installé, mode OBSERVATION : rien n'est bloqué, ce qui l'aurait été est 
 /usr/local/bin/cddos-feed-server status | sed 's/^/    /'
 echo
 say "Ensuite :" "Next:"
-say "  • votre espace abonné indiquera cet équipement comme actif d'ici quelques minutes" "  • your subscriber area will show this device as active within a few minutes"
+say "  • d'ici une minute, cet équipement apparaît dans votre espace abonné ; il démarre sans liste" "  • within a minute this device shows in your subscriber area; it starts without a list"
+say "  • vérifiez-le là-bas, puis cliquez sur « activer la liste » : elle est chargée au relevé suivant" "  • check it there, then click “activate list”: it is loaded at the next fetch"
 say "  • ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log" "  • what would have been blocked: tail -f /var/log/cddos-feed-server.log"
 say "  • après un jour ou deux, pour bloquer : cddos-feed-server block" "  • after a day or two, to block: cddos-feed-server block"
 say "  • revenir en arrière : cddos-feed-server observe  ·  tout arrêter : cddos-feed-server off" "  • go back: cddos-feed-server observe  ·  stop everything: cddos-feed-server off"
