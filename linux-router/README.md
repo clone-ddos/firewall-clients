@@ -9,7 +9,19 @@ Exchanges with clone-DDOS: [`../docs/PROTOCOL.md`](../docs/PROTOCOL.md).
 ## Requirements
 bash, ipset, iptables, curl, systemd/journalctl, sha1sum, awk — tested on CentOS 7 (curl 7.29, ipset 7.1).
 
-## Install
+## Install (one command)
+
+As root on the router, paste the command shown in your clone-DDOS subscriber area (Devices tab):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+```
+
+`setup.sh` checks the system and asks before installing missing packages (ipset, iptables, curl), detects the
+interface towards the internet (you can correct it), asks for confirmation, then installs the client.
+Options: `--dry-run`, `--yes`, `--wan IFACE`.
+
+## Manual install
 1. On https://clone-ddos.org/account/feeds create a URL for this device.
 2. On the firewall, as root:
    ```

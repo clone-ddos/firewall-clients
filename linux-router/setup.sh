@@ -1,0 +1,106 @@
+#!/bin/bash
+# =============================================================================
+#  cddos-feed — one-command setup for a Linux router / gateway (LAN behind it)
+#  https://github.com/clone-ddos/firewall-clients · MIT
+#
+#  As root, paste the command shown in your clone-DDOS subscriber area:
+#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh \
+#      | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+#
+#  The script:
+#    1. checks the system (systemd, ipset, iptables, curl) and asks before installing what is missing;
+#    2. finds the interface towards the internet (default route) — you can correct it;
+#    3. asks for confirmation, then downloads and installs the client.
+#  Traffic from the LAN (and from the router itself) TO listed addresses is then blocked.
+#  Stop: systemctl stop cddos-feed · uninstall: see README.
+#
+#  Options:  --dry-run  show what would be done, change nothing  ·  --yes  no questions  ·  --wan IFACE
+# =============================================================================
+set -uo pipefail
+RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router"
+URL=""; DRY=0; YES=0; WAN=""
+while [ $# -gt 0 ]; do case "$1" in
+    --dry-run) DRY=1; shift;;
+    --yes|-y) YES=1; shift;;
+    --wan) WAN="$2"; shift 2;;
+    https://*) URL="$1"; shift;;
+    *) echo "usage: setup.sh '<your device URL>' [--dry-run] [--yes] [--wan IFACE]"; exit 2;; esac; done
+
+case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
+say()  { if [ "$FR" = 1 ]; then echo "$1"; else echo "$2"; fi; }
+ok()   { say "  ✓ $1" "  ✓ $2"; }
+die()  { say "  ✗ $1" "  ✗ $2"; exit 1; }
+TTY=0; [ "$YES" = 0 ] && [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null && TTY=1
+ask() {
+    [ "$TTY" = 1 ] || return 0
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [O/n] ' "$1"; else printf '  ? %s [Y/n] ' "$2"; fi
+    read -r r </dev/tty || r=""
+    case "$r" in n|N|non|no|No|Non) return 1;; *) return 0;; esac
+}
+edit() {
+    [ "$TTY" = 1 ] || { echo "$3"; return; }
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [%s] (Entrée pour garder) ' "$1" "$3" >/dev/tty; else printf '  ? %s [%s] (Enter to keep) ' "$2" "$3" >/dev/tty; fi
+    read -r r </dev/tty || r=""
+    echo "${r:-$3}" | tr -d ' '
+}
+
+say "clone-DDOS — installation de la protection du routeur" "clone-DDOS — router protection setup"
+[ "$DRY" = 1 ] && say "(simulation : rien ne sera modifié)" "(dry run: nothing will be changed)"
+[ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
+echo "$URL" | grep -Eq '^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$' \
+    || die "adresse de liste manquante ou invalide : copiez la commande complète depuis votre espace abonné" \
+           "missing or invalid list address: copy the full command from your subscriber area"
+
+# ── 1. system ────────────────────────────────────────────────────────────────
+say "1. Système" "1. System"
+. /etc/os-release 2>/dev/null || true
+ok "${PRETTY_NAME:-Linux inconnu}" "${PRETTY_NAME:-unknown Linux}"
+command -v systemctl >/dev/null && command -v journalctl >/dev/null || die "systemd est nécessaire" "systemd is required"
+PM=""; for p in dnf yum apt-get zypper; do command -v $p >/dev/null && { PM=$p; break; }; done
+need=()
+command -v ipset >/dev/null || need+=(ipset)
+command -v iptables >/dev/null || need+=(iptables)
+command -v curl >/dev/null || need+=(curl)
+command -v ip >/dev/null || need+=(iproute2)
+if [ ${#need[@]} -gt 0 ]; then
+    [ -n "$PM" ] || die "à installer : ${need[*]} (gestionnaire de paquets introuvable)" "to install: ${need[*]} (no package manager found)"
+    pk=(); for n in "${need[@]}"; do case "$n:$PM" in iproute2:dnf|iproute2:yum|iproute2:zypper) pk+=(iproute);; *) pk+=("$n");; esac; done
+    say "  manquant : ${pk[*]}" "  missing: ${pk[*]}"
+    ask "Installer ${pk[*]} avec $PM ?" "Install ${pk[*]} with $PM?" \
+        || die "installez-les vous-même ($PM install ${pk[*]}), puis relancez la commande" "install them yourself ($PM install ${pk[*]}), then run the command again"
+    if [ "$DRY" = 0 ]; then
+        [ "$PM" = apt-get ] && apt-get update -qq
+        $PM install -y -q "${pk[@]}" >/dev/null 2>&1 || die "échec de l'installation de ${pk[*]}" "could not install ${pk[*]}"
+    fi
+fi
+ok "ipset, iptables, curl, systemd" "ipset, iptables, curl, systemd"
+[ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" = 1 ] && ok "routage actif (machine passerelle)" "forwarding enabled (gateway machine)" \
+    || say "  ! le routage IP n'est pas actif : cette machine ne semble pas être une passerelle (pour un serveur, utilisez « Serveur Linux / VPS »)" \
+           "  ! IP forwarding is off: this machine does not look like a gateway (for a server, use “Linux server / VPS”)"
+
+# ── 2. internet interface ────────────────────────────────────────────────────
+say "2. Interface vers Internet" "2. Interface towards the internet"
+[ -n "$WAN" ] || WAN="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+[ -n "$WAN" ] || die "aucune route par défaut : précisez l'interface avec --wan" "no default route: give the interface with --wan"
+ok "$WAN ($(ip -4 -o addr show dev "$WAN" 2>/dev/null | awk '{print $4}' | head -1))" "$WAN ($(ip -4 -o addr show dev "$WAN" 2>/dev/null | awk '{print $4}' | head -1))"
+WAN="$(edit "interface Internet" "internet interface" "$WAN")"
+ip link show "$WAN" >/dev/null 2>&1 || die "interface introuvable : $WAN" "interface not found: $WAN"
+
+# ── 3. install ───────────────────────────────────────────────────────────────
+say "3. Installation" "3. Install"
+[ "$DRY" = 1 ] && { say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0; }
+say "  le blocage est immédiat : le trafic du réseau vers les adresses listées sera refusé" "  blocking starts immediately: traffic from the network to listed addresses will be refused"
+ask "Installer maintenant ?" "Install now?" || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+for f in cddos-feed cddos-feed.service cddos-feed-update.service cddos-feed-update.timer install.sh; do
+    curl -fsSL "$RAW/$f" -o "$TMP/$f" || die "téléchargement impossible : $RAW/$f" "download failed: $RAW/$f"
+done
+chmod 755 "$TMP/install.sh" "$TMP/cddos-feed"
+bash "$TMP/install.sh" --url "$URL" --wan "$WAN" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
+ok "installé" "installed"
+/usr/local/bin/cddos-feed status 2>/dev/null | sed 's/^/    /'
+echo
+say "Ensuite :" "Next:"
+say "  • votre espace abonné indiquera cet équipement comme actif d'ici quelques minutes" "  • your subscriber area will show this device as active within a few minutes"
+say "  • état : cddos-feed status  ·  journal : journalctl -t cddos-feed" "  • status: cddos-feed status  ·  log: journalctl -t cddos-feed"
+say "  • tout arrêter : systemctl stop cddos-feed" "  • stop everything: systemctl stop cddos-feed"
