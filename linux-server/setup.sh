@@ -17,16 +17,18 @@
 #  Options:  --dry-run  show what would be done, change nothing
 #            --tcp 22,443 / --udp 53|none   force the ports instead of detecting them
 # =============================================================================
+{   # whole script in one block: a truncated download (curl | bash) is never run half-way
 set -uo pipefail
 RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server"
-URL=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
+URL=""; KEY=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; shift;;
     --yes|-y) YES=1; shift;;
     --tcp) TCP="$2"; FORCE_TCP=1; shift 2;;
     --udp) UDP="$2"; FORCE_UDP=1; shift 2;;
-    https://*) URL="$1"; shift;;
-    *) echo "usage: setup.sh '<your device URL>' [--dry-run] [--yes] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
+    --key) KEY="$2"; shift 2;;
+    https://*|[0-9a-f]*) KEY="$1"; shift;;   # older commands: key or URL as argument
+    *) echo "usage: setup.sh [--dry-run] [--yes] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
 
 case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
 say()  { if [ "$FR" = 1 ]; then echo "$1"; else echo "$2"; fi; }
@@ -53,9 +55,39 @@ say "clone-DDOS — installation de la protection du serveur" "clone-DDOS — se
 
 # ── 0. root + device URL ─────────────────────────────────────────────────────
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
-echo "$URL" | grep -Eq '^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$' \
-    || die "adresse de liste manquante ou invalide : copiez la commande complète depuis votre espace abonné" \
-           "missing or invalid list address: copy the full command from your subscriber area"
+
+# ── enrolment: only once every check is green ────────────────────────────────
+# The device key is asked here, on the terminal (not in the command line: not kept in the shell history, not visible
+# to other users in the process list). It is checked against feeds.clone-ddos.org before anything is installed.
+# The device then starts WITHOUT a list: its first report (machine name + address) shows in the subscriber area,
+# where the subscriber validates it ("is this really my machine?") and activates the list.
+enrol() {
+    say "$1. Inscription de l'équipement" "$1. Device enrolment"
+    ok "toutes les vérifications sont au vert" "every check is green"
+    if [ "$DRY" = 1 ]; then say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0; fi
+    ask "Passer à l'inscription et à l'installation ?" "Go on with enrolment and installation?" \
+        || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
+    local k="$KEY" try
+    for try in 1 2 3; do
+        if [ -z "$k" ]; then
+            [ "$TTY" = 1 ] || die "pas de terminal : donnez la clé de l'équipement en argument" "no terminal: give the device key as an argument"
+            if [ "$FR" = 1 ]; then printf '  ? Collez la clé de l'"'"'équipement (espace abonné › Équipements) : ' >/dev/tty
+            else printf '  ? Paste the device key (subscriber area › Devices): ' >/dev/tty; fi
+            read -r k </dev/tty || k=""
+        fi
+        k="$(echo "$k" | grep -oE '[a-f0-9]{40}' | head -1)"
+        if [ -n "$k" ]; then
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://feeds.clone-ddos.org/v1/$k/blocklist.txt")"
+            case "$code" in
+                200|304) URL="https://feeds.clone-ddos.org/v1/$k/blocklist.txt"; ok "clé reconnue" "key accepted"; return 0;;
+                404) say "  ✗ clé inconnue ou révoquée" "  ✗ unknown or revoked key";;
+                *) die "feeds.clone-ddos.org injoignable (HTTP $code) : vérifiez l'accès HTTPS sortant" "feeds.clone-ddos.org unreachable (HTTP $code): check outgoing HTTPS";;
+            esac
+        else say "  ✗ ce n'est pas une clé d'équipement (40 caractères 0-9 a-f)" "  ✗ not a device key (40 characters 0-9 a-f)"; fi
+        k=""; [ "$TTY" = 1 ] || exit 1
+    done
+    die "trop d'essais" "too many attempts"
+}
 
 # ── 1. system ────────────────────────────────────────────────────────────────
 say "1. Système" "1. System"
@@ -125,13 +157,9 @@ for ip in $cands; do
 done
 if [ -n "$ALLOW" ]; then ok "$ALLOW" "$ALLOW"; else say "  (aucune adresse publique détectée : réseau privé ou console)" "  (no public address found: private network or console)"; fi
 
-# ── 4. install ───────────────────────────────────────────────────────────────
-say "4. Installation" "4. Install"
-if [ "$DRY" = 1 ]; then
-    say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0
-fi
-ask "Installer la protection maintenant (mode observation, rien n'est bloqué) ?" "Install the protection now (observation mode, nothing is blocked)?" \
-    || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
+# ── 4. enrolment, 5. install ───────────────────────────────────────────────────────────────
+enrol 4
+say "5. Installation" "5. Install"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 for f in cddos-feed-server cddos-feed-server.service cddos-feed-server.timer feed.conf.example install.sh; do
     curl -fsSL "$RAW/$f" -o "$TMP/$f" || die "téléchargement impossible : $RAW/$f" "download failed: $RAW/$f"
@@ -146,7 +174,9 @@ ok "installé, mode OBSERVATION : rien n'est bloqué, ce qui l'aurait été est 
 echo
 say "Ensuite :" "Next:"
 say "  • d'ici une minute, cet équipement apparaît dans votre espace abonné ; il démarre sans liste" "  • within a minute this device shows in your subscriber area; it starts without a list"
-say "  • vérifiez-le là-bas, puis cliquez sur « activer la liste » : elle est chargée au relevé suivant" "  • check it there, then click “activate list”: it is loaded at the next fetch"
+say "  • vérifiez que c'est bien cette machine (nom, adresse), puis cliquez sur « valider » : la liste est chargée au relevé suivant" "  • check it is this machine (name, address), then click “validate”: it is loaded at the next fetch"
 say "  • ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log" "  • what would have been blocked: tail -f /var/log/cddos-feed-server.log"
 say "  • après un jour ou deux, pour bloquer : cddos-feed-server block" "  • after a day or two, to block: cddos-feed-server block"
 say "  • revenir en arrière : cddos-feed-server observe  ·  tout arrêter : cddos-feed-server off" "  • go back: cddos-feed-server observe  ·  stop everything: cddos-feed-server off"
+exit 0
+}

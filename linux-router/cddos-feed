@@ -11,7 +11,7 @@
 #  Exchanges with clone-DDOS are described in docs/PROTOCOL.md.
 # =============================================================================
 set -u
-VERSION="0.1.0"
+VERSION="0.1.1"
 CONF=/etc/cddos-feed/feed.conf
 STATE=/var/lib/cddos-feed
 SET=cddos_feed
@@ -98,8 +98,8 @@ report() {
               END{ n=0; for(k in c){ split(k,a," "); printf "%s{\"ip\":\"%s\",\"src\":\"%s\",\"port\":%d,\"hits\":%d}", (n++?",":""), a[1], a[2], a[3], c[k] } }')
     entries=$(ipset list "$SET" -terse 2>/dev/null | awk -F': ' '/Number of entries/{print $2}')
     packets=$(iptables -L "$CHAIN" -v -x -n 2>/dev/null | awk '/REJECT/{s+=$1} END{print s+0}')
-    body=$(printf '{"client":"cddos-feed/%s","list_sha1":"%s","entries":%s,"loaded_at":"%s","rejected_packets":%s,"blocks":[%s]}' \
-        "$VERSION" "$(cat "$STATE/list.sha1" 2>/dev/null)" "${entries:-0}" "$(cat "$STATE/loaded_at" 2>/dev/null)" "${packets:-0}" "$blocks")
+    body=$(printf '{"client":"cddos-feed/%s","host":"%s","list_sha1":"%s","entries":%s,"loaded_at":"%s","rejected_packets":%s,"blocks":[%s]}' \
+        "$VERSION" "$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9.-' | cut -c1-63)" "$(cat "$STATE/list.sha1" 2>/dev/null)" "${entries:-0}" "$(cat "$STATE/loaded_at" 2>/dev/null)" "${packets:-0}" "$blocks")
     code=$(curl -sS --max-time 20 -A "cddos-feed/$VERSION" -o /dev/null -w '%{http_code}' \
                 -H 'Content-Type: application/json' --data-binary "$body" "$REPORT_URL") || code=000
     if [ "$code" = 200 ]; then echo "$now" > "$STATE/report.since"; else log "report not accepted (HTTP $code), will retry"; fi

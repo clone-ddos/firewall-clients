@@ -23,10 +23,10 @@
 #
 #  Exchanges with clone-DDOS: docs/PROTOCOL.md. Local log: /var/log/cddos-feed-server.log
 # =============================================================================
-import hashlib, ipaddress, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import hashlib, ipaddress, json, os, re, socket, subprocess, sys, time, urllib.error, urllib.request
 from collections import Counter
 
-VERSION = '0.3.0'
+VERSION = '0.3.1'
 CONF = '/etc/cddos-feed-server/feed.conf'
 STATE = '/var/lib/cddos-feed-server'
 LOG = '/var/log/cddos-feed-server.log'
@@ -164,7 +164,7 @@ def read_hits():
 
 def report(url, sha1, entries, hits, mode):
     blocks = [{'ip': ip, 'src': '', 'port': p, 'hits': n} for (ip, p, md), n in hits.most_common(1000) if md == 'BLK']
-    body = {'client': UA, 'list_sha1': sha1, 'entries': entries, 'mode': mode,
+    body = {'client': UA, 'host': socket.gethostname()[:63], 'list_sha1': sha1, 'entries': entries, 'mode': mode,
             'loaded_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'blocks': blocks,
             'rejected_packets': sum(n for (_, _, md), n in hits.items() if md == 'BLK')}
     req = urllib.request.Request(url[:-len('/blocklist.txt')] + '/report', data=json.dumps(body).encode(), method='POST',

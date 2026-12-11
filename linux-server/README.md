@@ -19,11 +19,16 @@ nftables (`nft`), Python 3.6+, systemd with journald. Tested on AlmaLinux / Cent
 
 ## Install (one command)
 
-As root, paste the command shown in your clone-DDOS subscriber area (Devices tab):
+As root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash
 ```
+
+The script runs every check first. Only when they are all green does it ask for the **device key** (subscriber area ›
+Devices › add): pasted on the terminal, it is not kept in the shell history. The device then starts without a list;
+its first report (machine name and address) appears in the subscriber area, where you check it is your machine and
+validate it — the list is loaded at the next fetch.
 
 `setup.sh` checks the system and asks before installing missing packages (nftables, Python 3), detects the ports
 your server exposes (you can correct them), allowlists the address you are connected from, then installs the client

@@ -43,6 +43,7 @@ Optional, sent by the clone-DDOS clients (commercial firewalls cannot send it: o
 ```json
 {
   "client": "cddos-feed/0.1.0",
+  "host": "web1.example.net",
   "list_sha1": "<sha1 of the loaded entries>",
   "entries": 1817,
   "loaded_at": "2026-11-30T14:55:02Z",
@@ -55,6 +56,8 @@ Optional, sent by the clone-DDOS clients (commercial firewalls cannot send it: o
   port, count (max 1000 items). Aggregated per day on the server.
 - Answers: `200 {"status":"ok","blocks":N}` · `404` unknown/revoked key · `400` invalid JSON · `405` not POST ·
   `429` too many reports. A client keeps its blocked attempts and retries when the answer is not `200`.
+- `host`: the machine's name, shown to the subscriber with the sending address so that a new device can be checked
+  ("is this really my machine?") before its list is activated.
 - Nothing else is sent: no configuration, no traffic other than the blocked attempts.
 
 ## 4. What the subscriber sees (clone-ddos.org/account/feeds)

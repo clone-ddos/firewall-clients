@@ -11,11 +11,16 @@ bash, ipset, iptables, curl, systemd/journalctl, sha1sum, awk — tested on Cent
 
 ## Install (one command)
 
-As root on the router, paste the command shown in your clone-DDOS subscriber area (Devices tab):
+As root on the router:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh | bash
 ```
+
+The script runs every check first. Only when they are all green does it ask for the **device key** (subscriber area ›
+Devices › add): pasted on the terminal, it is not kept in the shell history. The device then starts without a list;
+its first report (machine name and address) appears in the subscriber area, where you check it is your machine and
+validate it — the list is loaded at the next fetch.
 
 `setup.sh` checks the system and asks before installing missing packages (ipset, iptables, curl), detects the
 interface towards the internet (you can correct it), asks for confirmation, then installs the client.
