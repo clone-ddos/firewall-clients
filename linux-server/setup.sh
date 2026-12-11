@@ -122,23 +122,52 @@ systemctl is-active -q firewalld 2>/dev/null && ok "firewalld actif : conservé 
 command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q active && ok "ufw actif : conservé tel quel (table séparée)" "ufw active: left as is (separate table)"
 
 # ── 2. exposed ports ─────────────────────────────────────────────────────────
-say "2. Ports ouverts sur Internet" "2. Ports open to the internet"
-# a port counts if it listens on a public address (0.0.0.0, ::, or a non-private IP); loopback / private binds are ignored
-ports() {  # $1 = t | u
-    ss -Hl"$1"n 2>/dev/null | awk '{print $4}' | sed -E 's/%[^:]*:/:/' | while read -r a; do
-        p="${a##*:}"; h="${a%:*}"; h="${h#[}"; h="${h%]}"
-        case "$h" in 127.*|::1|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|169.254.*|fe80*|fd*|fc*) continue;; esac
-        [ "$p" -ge 32768 ] && continue                                   # ephemeral ports (RPC helpers…)
+say "2. Ports ouverts" "2. Open ports"
+# Every listening port, with its program: "pub|lan port name". pub = listens on a public address or on all addresses
+# (0.0.0.0 / ::), lan = only on private addresses (local network: not filtered). Loopback and ephemeral ports ignored.
+scan() {  # $1 = t | u
+    ss -Hl"$1"np 2>/dev/null | while read -r _ _ _ a _ proc; do
+        a="$(echo "$a" | sed -E 's/%[^:]*:/:/')"; p="${a##*:}"; h="${a%:*}"; h="${h#[}"; h="${h%]}"
+        case "$p" in ''|*[!0-9]*) continue;; esac
+        [ "$p" -ge 32768 ] && continue                                                       # ephemeral ports (RPC helpers…)
         [ "$1" = u ] && { [ "$p" = 68 ] || [ "$p" = 546 ] || [ "$p" = 5353 ]; } && continue   # DHCP / mDNS clients
-        echo "$p"
-    done | sort -n -u | paste -sd, -
+        n="$(echo "$proc" | sed -nE 's/.*\(\("([^"]+)".*/\1/p')"; n="${n##*/}"
+        case "$h" in 127.*|::1|::ffff:127.*) continue;;
+            10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|169.254.*|fe80*|fd*|fc*) echo "lan $p ${n:-?}";;
+            *) echo "pub $p ${n:-?}";;
+        esac
+    done | sort -k1,1 -k2,2n -u
 }
-[ "$FORCE_TCP" = 1 ] || TCP="$(ports t)"
-[ "$FORCE_UDP" = 1 ] || UDP="$(ports u)"
+# "22 (sshd), 53 (named)" from scan lines of one scope; same port seen twice (v4 + v6) shown once
+label() { awk -v s="$1" '$1==s && !seen[$2]++ {printf "%s%s (%s)", (n++?", ":""), $2, $3}'; }
+plist() { awk -v s="$1" '$1==s {print $2}' | sort -n -u | paste -sd, -; }
+ST="$(scan t)"; SU="$(scan u)"
+[ "$FORCE_TCP" = 1 ] || TCP="$(echo "$ST" | plist pub)"
+[ "$FORCE_UDP" = 1 ] || UDP="$(echo "$SU" | plist pub)"
 [ -n "$TCP" ] || TCP=22
 [ -n "$UDP" ] || UDP=none
-ok "TCP : $TCP" "TCP: $TCP"
-ok "UDP : $UDP" "UDP: $UDP"
+lt="$(echo "$ST" | label pub)"; lu="$(echo "$SU" | label pub)"
+ok "TCP : ${lt:-$TCP}" "TCP: ${lt:-$TCP}"
+ok "UDP : ${lu:-$UDP}" "UDP: ${lu:-$UDP}"
+# ports listening only on the local network: not protected, but shown so that nothing is left out silently
+nt="$(echo "$ST" | awk 'NR==FNR{if($1=="pub")p[$2]=1;next} $1=="lan" && !p[$2]' - <(echo "$ST") | label lan)"
+nu="$(echo "$SU" | awk 'NR==FNR{if($1=="pub")p[$2]=1;next} $1=="lan" && !p[$2]' - <(echo "$SU") | label lan)"
+if [ -n "$nt$nu" ]; then
+    say "  non protégés, car ils n'écoutent que sur le réseau local :" "  not protected, as they only listen on the local network:"
+    [ -n "$nt" ] && say "    TCP : $nt" "    TCP: $nt"
+    [ -n "$nu" ] && say "    UDP : $nu" "    UDP: $nu"
+    say "    (ajoutez-les ci-dessous si Internet peut les atteindre)" "    (add them below if the internet can reach them)"
+fi
+# no public address on the machine: it sits behind a router (NAT); only the ports the router forwards get internet traffic
+PUBIP="$(ip -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/,"",$4); print $4}' \
+    | grep -vE '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.|f[cd]|fe80)' | head -1)"
+if [ -z "$PUBIP" ]; then
+    say "  ! cette machine n'a pas d'adresse publique : elle est derrière un routeur. Seuls les ports que votre routeur" \
+        "  ! this machine has no public address: it sits behind a router. Only the ports your router forwards to it"
+    say "    redirige vers elle reçoivent du trafic d'Internet. Pour protéger tout le réseau, installez plutôt le logiciel" \
+        "    receive internet traffic. To protect the whole network, install the software on the router instead"
+    say "    sur le routeur (type « Routeur / pare-feu Linux »)." "    (“Linux router / firewall” type)."
+fi
 say "  seuls ces ports seront protégés ; vous pouvez corriger les listes :" "  only these ports will be protected; you can correct the lists:"
 TCP="$(edit "ports TCP" "TCP ports" "$TCP")"
 UDP="$(edit "ports UDP (none = aucun)" "UDP ports (none = no UDP)" "$UDP")"
