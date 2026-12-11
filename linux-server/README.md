@@ -25,10 +25,13 @@ As root:
 curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash
 ```
 
-The script runs every check first. Only when they are all green does it ask for the **device key** (subscriber area ›
-Devices › add): pasted on the terminal, it is not kept in the shell history. The device then starts without a list;
-its first report (machine name and address) appears in the subscriber area, where you check it is your machine and
-validate it — the list is loaded at the next fetch.
+The script works in three parts. **A. Inventory** (reads only): system and required tools, network interfaces and
+addresses (public, or behind a router), firewall in place (firewalld, ufw, nftables tables, iptables, fail2ban),
+listening ports with their program and whether the internet can reach them, your SSH address. **B. Choices**: ports to
+protect and addresses never filtered, shown and editable. **C. Actions**, each asked first: missing packages, enrolment
+(the **device key** from subscriber area › Devices is asked on the terminal and checked — it is not kept in the shell
+history), installation in observation mode without a list. Then validate the device (machine name and address) in the
+subscriber area: the list is loaded at the next fetch. `--dry-run` stops after the inventory and choices.
 
 `setup.sh` checks the system and asks before installing missing packages (nftables, Python 3), detects the ports
 your server exposes (you can correct them), allowlists the address you are connected from, then installs the client
