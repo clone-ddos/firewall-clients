@@ -3,7 +3,7 @@
 #  cddos-feed-server — clone-DDOS blocklist client for Linux SERVERS (nftables)
 #  https://github.com/clone-ddos/firewall-clients · MIT
 #
-#  The router client (../linux, ipset/iptables) blocks traffic GOING TO listed addresses (LAN devices, router).
+#  The router client (../linux-router, ipset/iptables) blocks traffic GOING TO listed addresses (LAN devices, router).
 #  This client protects a server: it filters NEW INCOMING connections FROM listed addresses, optionally only on
 #  the ports your server really exposes (PORTS_TCP / PORTS_UDP), in its own nftables table `inet cddos_feed`.
 #  Nothing else in your firewall is touched; outgoing traffic is never filtered.

@@ -2,7 +2,7 @@
 
 Protects a **server** with your clone-DDOS blocklist: new **incoming** connections from listed addresses are
 filtered, on the ports your server exposes. For a router or gateway (traffic going *to* listed addresses from your
-LAN), use [`../linux`](../linux) instead.
+LAN), use [`../linux-router`](../linux-router) instead.
 
 - Own nftables table `inet cddos_feed` (input hook, priority -5): nothing else in your firewall is modified,
   `cddos-feed-server stop` removes it entirely.

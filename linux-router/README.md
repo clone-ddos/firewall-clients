@@ -13,7 +13,7 @@ bash, ipset, iptables, curl, systemd/journalctl, sha1sum, awk — tested on Cent
 1. On https://clone-ddos.org/account/feeds create a URL for this device.
 2. On the firewall, as root:
    ```
-   git clone https://github.com/clone-ddos/firewall-clients.git && cd firewall-clients/linux
+   git clone https://github.com/clone-ddos/firewall-clients.git && cd firewall-clients/linux-router
    ./install.sh --url 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'     # --wan eth0 if needed
    ```
    The installer writes `/etc/cddos-feed/feed.conf` (600), installs `/usr/local/bin/cddos-feed` and three systemd
