@@ -11,7 +11,7 @@
 #  Exchanges with clone-DDOS are described in docs/PROTOCOL.md.
 # =============================================================================
 set -u
-VERSION="0.4.1"   # same number for the whole repository (file VERSION, tag v0.4.1)
+VERSION="0.4.2"   # same number for the whole repository (file VERSION, tag v0.4.2)
 CONF=/etc/cddos-feed/feed.conf
 STATE=/var/lib/cddos-feed
 SET=cddos_feed
