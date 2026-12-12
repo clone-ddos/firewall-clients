@@ -25,7 +25,7 @@
 # =============================================================================
 {   # whole script in one block: a truncated download (curl | bash) is never run half-way
 set -uo pipefail
-VERSION="0.4.10"   # same number for the whole repository (file VERSION, tag v0.4.10)
+VERSION="0.5.0"   # same number for the whole repository (file VERSION, tag v0.5.0)
 # Files are taken from the tag of THIS version (never from a moving branch): script and software always match.
 # --ref main : take them from the work-in-progress branch instead (tests).
 REF="v$VERSION"
