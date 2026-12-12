@@ -85,6 +85,7 @@ edit() {  # edit "label FR" "label EN" value -> new value (Enter = keep) ; statu
 PRIV='^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.|127\.|f[cd]|fe80|::1$)'
 scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else printf '%s' "$G$(T "publique" "public")$N"; fi; }
 
+[ -t 1 ] && printf '\033[H\033[2J\033[3J'   # clear the screen (and scrollback) on a terminal only
 printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup")" "$N"
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
