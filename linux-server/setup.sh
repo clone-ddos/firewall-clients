@@ -65,16 +65,21 @@ tbl() {
 # Questions: read on the terminal (/dev/tty), even when the script comes through "curl | bash". No terminal or --yes:
 # default answer. ask "question FR" "question EN" -> 0 = yes
 TTY=0; [ "$YES" = 0 ] && [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null && TTY=1
+# Q at any question: quit, nothing changed by the script after that point
+quit() { say "  ${Y}abandon : arrêté à votre demande$N" "  ${Y}quit: stopped at your request$N"; exit 0; }
+isq()  { case "$1" in q|Q|quit|quitter) return 0;; *) return 1;; esac; }
 ask() {
     [ "$TTY" = 1 ] || return 0
-    local r; if [ "$FR" = 1 ]; then printf '  ? %s [O/n] ' "$1"; else printf '  ? %s [Y/n] ' "$2"; fi
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [O/n, Q pour quitter] ' "$1"; else printf '  ? %s [Y/n, Q to quit] ' "$2"; fi
     read -r r </dev/tty || r=""
+    isq "$r" && quit
     case "$r" in n|N|non|no|No|Non) return 1;; *) return 0;; esac
 }
-edit() {  # edit "label FR" "label EN" value -> new value (Enter = keep)
+edit() {  # edit "label FR" "label EN" value -> new value (Enter = keep) ; status 3 = Q (the caller quits: we are in $( ))
     [ "$TTY" = 1 ] || { echo "$3"; return; }
-    local r; if [ "$FR" = 1 ]; then printf '  ? %s [%s] (Entrée pour garder) ' "$1" "$3" >/dev/tty; else printf '  ? %s [%s] (Enter to keep) ' "$2" "$3" >/dev/tty; fi
+    local r; if [ "$FR" = 1 ]; then printf '  ? %s [%s] (Entrée pour garder, Q pour quitter) ' "$1" "$3" >/dev/tty; else printf '  ? %s [%s] (Enter to keep, Q to quit) ' "$2" "$3" >/dev/tty; fi
     read -r r </dev/tty || r=""
+    isq "$r" && return 3
     echo "${r:-$3}" | tr -d ' '
 }
 PRIV='^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.|127\.|f[cd]|fe80|::1$)'
@@ -240,13 +245,13 @@ part "B. Choix" "B. Choices"
 lan="$(echo "$SCAN" | awk '$4=="lan" {printf "%s%s/%s (%s)", (n++?", ":""), $2, $1, $3}')"
 say "  Ports protégés (les nouvelles connexions venant d'adresses listées y seront filtrées) :" \
     "  Protected ports (new connections from listed addresses will be filtered on them):"
-TCP="$(edit "TCP" "TCP" "$TCP")"
-UDP="$(edit "UDP (none = aucun)" "UDP (none = no UDP)" "$UDP")"
+TCP="$(edit "TCP" "TCP" "$TCP")" || quit
+UDP="$(edit "UDP (none = aucun)" "UDP (none = no UDP)" "$UDP")" || quit
 [ "$TTY" = 1 ] || { say "    TCP : $TCP · UDP : $UDP" "    TCP: $TCP · UDP: $UDP"; }
 [ -n "$lan" ] && say "    non protégés (réseau local seulement) : $lan" "    not protected (local network only): $lan"
 say "  Adresses jamais filtrées (en plus des réseaux privés), séparées par des virgules :" \
     "  Addresses never filtered (in addition to private ranges), comma-separated:"
-ALLOW="$(edit "liste blanche" "allowlist" "${ALLOW:-}")"
+ALLOW="$(edit "liste blanche" "allowlist" "${ALLOW:-}")" || quit
 [ "$TTY" = 1 ] || say "    liste blanche : ${ALLOW:-—}" "    allowlist: ${ALLOW:-—}"
 
 # =============================================================================
@@ -284,8 +289,9 @@ for try in 1 2 3 4; do
     [ "$try" = 4 ] && die "trop d'essais" "too many attempts"
     if [ -z "$k" ]; then
         [ "$TTY" = 1 ] || die "pas de terminal : donnez la clé de l'équipement avec --key" "no terminal: give the device key with --key"
-        printf '  ? %s ' "$(T "Collez la clé de l'équipement (espace abonné › Équipements) :" "Paste the device key (subscriber area › Devices):")" >/dev/tty
+        printf '  ? %s ' "$(T "Collez la clé de l'équipement (espace abonné › Équipements), ou Q pour quitter :" "Paste the device key (subscriber area › Devices), or Q to quit:")" >/dev/tty
         read -r k </dev/tty || k=""
+        isq "$k" && quit
     fi
     k="$(echo "$k" | grep -oE '[a-f0-9]{40}' | head -1)"
     if [ -z "$k" ]; then say "  ${R}✗ ce n'est pas une clé d'équipement (40 caractères 0-9 a-f)$N" "  ${R}✗ not a device key (40 characters 0-9 a-f)$N"; [ "$TTY" = 1 ] || exit 1; continue; fi
