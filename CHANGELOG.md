@@ -4,6 +4,13 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.6 — 2026-12-12
+
+- `linux-server/setup.sh` menu: 1 install / update the **light edition** (interface in the terminal, over SSH),
+  2 the **web edition** (terminal + local web page through an SSH tunnel), 3 inventory only, Q quit. The choice is
+  kept in `feed.conf` (`UI=light|web`, also `--ui`). The interfaces come with a later version: until then both
+  editions install the protection only, and the script says so.
+
 ## 0.4.5 — 2026-12-12
 
 - `linux-server/setup.sh`: after the inventory (0-5), straight to **"B. Ready to install cddos-feed"**: what will be done

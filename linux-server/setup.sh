@@ -30,9 +30,10 @@ VERSION="0.4.5"   # same number for the whole repository (file VERSION, tag v0.4
 # --ref main : take them from the work-in-progress branch instead (tests).
 REF="v$VERSION"
 RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/$REF/linux-server"
-URL=""; KEY=""; REF_ARG=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
+URL=""; KEY=""; REF_ARG=""; UI=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; shift;;
+    --ui) UI="$2"; shift 2;;   # light (terminal) | web (terminal + local web page)
     --ref) REF_ARG="$2"; shift 2;;
     --version) echo "0.4.0"; exit 0;;
     --yes|-y) YES=1; shift;;
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do case "$1" in
     --udp) UDP="$2"; FORCE_UDP=1; shift 2;;
     --key) KEY="$2"; shift 2;;
     https://*|[0-9a-f]*) KEY="$1"; shift;;   # older commands: key or URL as argument
-    *) echo "usage: setup.sh [--dry-run] [--yes] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
+    *) echo "usage: setup.sh [--dry-run] [--yes] [--ui light|web] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
 [ -n "$REF_ARG" ] && { REF="$REF_ARG"; RAW="${RAW%/*}"; RAW="${RAW%/*}/$REF/linux-server"; }
 
 # ── output helpers ───────────────────────────────────────────────────────────
@@ -97,22 +98,32 @@ printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du ser
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 
 # ── menu (on a terminal, without --dry-run / --yes) ──────────────────────────
+# Two editions of the client application (12/12/2026): LIGHT = protection + interface in the terminal (curses, over
+# SSH); WEB = the same + a local web page (127.0.0.1, reached through an SSH tunnel). The choice is kept in feed.conf
+# (UI=light|web). The interfaces themselves come with a later version: until then both install the protection only.
+UI_READY=0
+[ -n "$UI" ] || UI="$(sed -n 's/^UI=//p' /etc/cddos-feed-server/feed.conf 2>/dev/null | tail -1)"
+case "$UI" in light|web) ;; *) UI=light;; esac
 MENU=0
 if [ "$DRY" = 0 ] && [ "$TTY" = 1 ]; then
     MENU=1
     if [ -f /etc/cddos-feed-server/feed.conf ]; then m1="$(T "Mettre à jour" "Update")"; else m1="$(T "Installer" "Install")"; fi
+    soon=""; [ "$UI_READY" = 1 ] || soon=" $D$(T "(interface à venir)" "(interface coming)")$N"
     echo
     say "Que voulez-vous faire ?" "What do you want to do?"
-    say "  ${B}1${N}  $m1 : état des lieux, vos choix, puis chaque action demandée avant d'être faite" \
-        "  ${B}1${N}  $m1: inventory, your choices, then each action asked before it is done"
-    say "  ${B}2${N}  État des lieux seulement (simulation : rien n'est modifié)" \
-        "  ${B}2${N}  Inventory only (dry run: nothing is changed)"
+    say "  ${B}1${N}  $m1 cddos-feed — version légère : interface dans le terminal (SSH)$soon" \
+        "  ${B}1${N}  $m1 cddos-feed — light edition: interface in the terminal (SSH)$soon"
+    say "  ${B}2${N}  $m1 cddos-feed — version web : terminal + page web locale (tunnel SSH)$soon" \
+        "  ${B}2${N}  $m1 cddos-feed — web edition: terminal + local web page (SSH tunnel)$soon"
+    say "  ${B}3${N}  État des lieux seulement (simulation : rien n'est modifié)" \
+        "  ${B}3${N}  Inventory only (dry run: nothing is changed)"
     say "  ${B}Q${N}  Quitter" "  ${B}Q${N}  Quit"
+    d=1; [ "$UI" = web ] && d=2
     while :; do
-        printf '  ? %s ' "$(T "Votre choix [1] :" "Your choice [1]:")"
+        printf '  ? %s ' "$(T "Votre choix [$d] :" "Your choice [$d]:")"
         read -r c </dev/tty || c=""
         isq "$c" && quit
-        case "${c:-1}" in 1) break;; 2) DRY=1; break;; esac
+        case "${c:-$d}" in 1) UI=light; break;; 2) UI=web; break;; 3) DRY=1; break;; esac
     done
 fi
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
@@ -314,10 +325,14 @@ say "  Ce qui va être fait :" "  What will be done:"
 say "    6. paquets nécessaires : ${miss:-rien à installer}" "    6. required packages: ${miss:-nothing to install}"
 if [ -n "$IKEY" ]; then say "    7. équipement : l'actuel (clé …${IKEY: -6}) ou un autre" "    7. device: the current one (key …${IKEY: -6}) or another"
 else say "    7. inscription : la clé de l'équipement vous sera demandée (espace abonné › Équipements)" "    7. enrolment: you will be asked for the device key (subscriber area › Devices)"; fi
+if [ "$UI" = web ]; then ed_fr="version web (terminal + page web locale)"; ed_en="web edition (terminal + local web page)"
+else ed_fr="version légère (interface dans le terminal)"; ed_en="light edition (interface in the terminal)"; fi
+[ "$UI_READY" = 1 ] || { ed_fr="$ed_fr — interface à venir dans une prochaine version, protection seule pour l'instant"; ed_en="$ed_en — interface coming in a later version, protection only for now"; }
 if [ "$INST" = 1 ]; then say "    8. mise à jour ${IVER:-?} → $VERSION, configuration conservée (mode $(cget MODE))" "    8. update ${IVER:-?} → $VERSION, configuration kept (mode $(cget MODE))"
 else say "    8. installation en observation, sans liste : rien n'est bloqué" "    8. installation in observation mode, without a list: nothing is blocked"
      say "       tous les ports surveillés ; jamais filtrée : ${ALLOW:-—} (réglages ensuite dans l'application)" \
          "       every port watched; never filtered: ${ALLOW:-—} (settings later in the application)"; fi
+say "       $ed_fr" "       $ed_en"
 echo
 if [ "$DRY" = 1 ]; then
     say "  simulation terminée : rien n'a été modifié" "  dry run done: nothing was changed"
@@ -389,7 +404,7 @@ new=1; [ -f /etc/cddos-feed-server/feed.conf ] && new=0
 bash "$TMP/install.sh" --url "$URL" --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
 # the choices of B (and the device of step 7) are written into the configuration, new or existing; MODE is kept
 cset() { if grep -q "^$1=" "$CONF"; then sed -i "s#^$1=.*#$1=$2#" "$CONF"; else echo "$1=$2" >> "$CONF"; fi; }
-cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"
+cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"; cset UI "$UI"
 /usr/local/bin/cddos-feed-server >/dev/null 2>&1
 if [ "$new" = 1 ]; then ok "configuration écrite : $CONF" "configuration written: $CONF"
 else ok "configuration mise à jour : $CONF (mode conservé)" "configuration updated: $CONF (mode kept)"; fi
