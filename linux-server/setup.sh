@@ -179,9 +179,19 @@ if [ -n "$PUBIP" ]; then
 else
     warn "aucune adresse publique : la machine est derrière un routeur (NAT). Seuls les ports que le routeur redirige" \
          "no public address: the machine sits behind a router (NAT). Only the ports the router forwards to it"
-    say "    vers elle reçoivent du trafic d'Internet. Pour protéger tout le réseau, installez plutôt le logiciel sur le" \
-        "    receive internet traffic. To protect the whole network, install the software on the router instead"
-    say "    routeur (type « Routeur / pare-feu Linux »)." "    (“Linux router / firewall” type)."
+    say "    vers elle reçoivent du trafic d'Internet." "    receive internet traffic."
+    say "    Pour protéger tout le réseau, la liste peut aussi être appliquée sur le routeur ou le pare-feu :" \
+        "    To protect the whole network, the list can also be applied on the router or firewall:"
+    say "      • routeur / passerelle Linux : logiciel clone-DDOS (type « Routeur / pare-feu Linux »)" \
+        "      • Linux router / gateway: clone-DDOS software (“Linux router / firewall” type)"
+    say "      • pfSense / OPNsense : alias « URL Table », sans rien installer" \
+        "      • pfSense / OPNsense: “URL Table” alias, nothing to install"
+    say "      • FortiGate : « External Threat Feed », sans rien installer" \
+        "      • FortiGate: “External Threat Feed”, nothing to install"
+    say "      • à venir : OpenWrt, MikroTik, Palo Alto, Sophos, Check Point" \
+        "      • coming: OpenWrt, MikroTik, Palo Alto, Sophos, Check Point"
+    say "      liste à jour : https://github.com/clone-ddos/firewall-clients#supported-firewalls" \
+        "      up-to-date list: https://github.com/clone-ddos/firewall-clients#supported-firewalls"
 fi
 
 # ── 3. firewall ──────────────────────────────────────────────────────────────

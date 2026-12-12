@@ -4,6 +4,11 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.1 — 2026-12-12
+
+- `linux-server/setup.sh`: behind a router, lists the other ways to apply the list to the whole network (Linux router
+  client, pfSense / OPNsense, FortiGate; coming: OpenWrt, MikroTik, Palo Alto, Sophos, Check Point).
+
 ## 0.4.0 — 2026-12-12
 
 - `linux-server/setup.sh`, one command, no key in it: **A. inventory** (system, network interfaces and addresses,
