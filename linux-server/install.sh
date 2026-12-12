@@ -1,6 +1,6 @@
 #!/bin/bash
 # cddos-feed-server installer — https://github.com/clone-ddos/firewall-clients (MIT)
-#   install.sh --url 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt' [--tcp 22,80,443] [--udp none] [--block]
+#   install.sh [--url 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'] [--tcp 22,80,443] [--udp none] [--block]
 #   install.sh --uninstall
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -8,7 +8,7 @@ URL=""; TCP="22,80,443"; UDP="none"; MODE="observe"; UNINSTALL=0
 while [ $# -gt 0 ]; do case "$1" in
     --url) URL="$2"; shift 2;; --tcp) TCP="$2"; shift 2;; --udp) UDP="$2"; shift 2;; --block) MODE=block; shift;;
     --uninstall) UNINSTALL=1; shift;;
-    *) echo "usage: $0 --url <feed URL> [--tcp 22,80,443] [--udp none|53] [--block] | --uninstall"; exit 2;; esac; done
+    *) echo "usage: $0 [--url <feed URL>] [--tcp 22,80,443] [--udp none|53] [--block] | --uninstall"; exit 2;; esac; done
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 if [ "$UNINSTALL" = 1 ]; then
@@ -19,7 +19,8 @@ if [ "$UNINSTALL" = 1 ]; then
     echo "uninstalled (configuration kept in /etc/cddos-feed-server — remove it by hand if you want)"; exit 0
 fi
 
-echo "$URL" | grep -Eq '^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$' \
+# --url is optional: without it the software is installed but not linked to an account (cddos-feed-server link)
+[ -z "$URL" ] || echo "$URL" | grep -Eq '^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$' \
     || { echo "--url must be your device URL: https://feeds.clone-ddos.org/v1/<key>/blocklist.txt"; exit 1; }
 for c in nft python3 systemctl journalctl; do command -v $c >/dev/null || { echo "missing: $c"; exit 1; }; done
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' || { echo "python 3.6+ required"; exit 1; }

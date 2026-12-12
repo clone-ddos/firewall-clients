@@ -141,7 +141,7 @@ if [ -f "$CONF" ] || [ -x /usr/local/bin/cddos-feed-server ]; then
         printf '%s\t%s\t%s\n' "$(T "Logiciel" "Software")" "$vst" "cddos-feed-server ${IVER:-?}"
         printf '%s\t%s\t%s\n' "Service" "$(systemctl is-active -q cddos-feed-server.timer 2>/dev/null && echo "$G$(T "actif" "active")$N" || echo "$R$(T "arrêté" "stopped")$N")" "cddos-feed-server.timer"
         printf '%s\t%s\t%s\n' "Mode" "$(cget MODE)" "$(T "observe = note sans bloquer · block = bloque · off = arrêté" "observe = logs without blocking · block = blocks · off = stopped")"
-        printf '%s\t%s\t%s\n' "$(T "Équipement" "Device")" "${IKEY:+…${IKEY: -6}}" "$(T "clé de l'équipement (fin)" "device key (end)")"
+        printf '%s\t%s\t%s\n' "$(T "Équipement" "Device")" "${IKEY:+…${IKEY: -6}}${IKEY:-$(T "non relié à un compte" "not linked to an account")}" "$(T "clé de l'équipement (fin)" "device key (end)")"
         printf '%s\t%s\t%s\n' "$(T "Ports protégés" "Protected ports")" "" "TCP $(cget PORTS_TCP) · UDP $(cget PORTS_UDP)"
         al="$(cget ALLOW)"; printf '%s\t%s\t%s\n' "$(T "Liste blanche" "Allowlist")" "$(echo "$al" | tr ',' '\n' | grep -c .) $(T "adresse(s)" "address(es)")" "$al"
     } | tbl
@@ -314,8 +314,8 @@ fi
 miss="${need[*]:-}"
 say "  Ce qui va être fait :" "  What will be done:"
 say "    6. paquets nécessaires : ${miss:-rien à installer}" "    6. required packages: ${miss:-nothing to install}"
-if [ -n "$IKEY" ]; then say "    7. équipement : l'actuel (clé …${IKEY: -6}) ou un autre" "    7. device: the current one (key …${IKEY: -6}) or another"
-else say "    7. inscription : la clé de l'équipement vous sera demandée (espace abonné › Équipements)" "    7. enrolment: you will be asked for the device key (subscriber area › Devices)"; fi
+if [ -n "$IKEY" ]; then say "    7. compte : lien actuel conservé (clé …${IKEY: -6})" "    7. account: current link kept (key …${IKEY: -6})"
+else say "    7. compte : aucune question ; le serveur sera relié à votre compte après l'installation" "    7. account: no question; the server is linked to your account after the installation"; fi
 if [ "$INST" = 1 ]; then say "    8. mise à jour ${IVER:-?} → $VERSION, configuration conservée (mode $(cget MODE))" "    8. update ${IVER:-?} → $VERSION, configuration kept (mode $(cget MODE))"
 else say "    8. installation en observation, sans liste : rien n'est bloqué" "    8. installation in observation mode, without a list: nothing is blocked"
      say "       tous les ports surveillés ; jamais filtrée : ${ALLOW:-—} (réglages ensuite dans l'application)" \
@@ -364,33 +364,26 @@ nft add table inet cddos_setup_test 2>/dev/null && nft delete table inet cddos_s
     && ok "nftables fonctionne" "nftables works" \
     || die "nftables ne fonctionne pas sur ce noyau (système trop ancien ?)" "nftables does not work on this kernel (system too old?)"
 
-# ── 7. enrolment ─────────────────────────────────────────────────────────────
-# The device key is asked here, on the terminal (not in the command line: not kept in the shell history, not visible
-# to other users in the process list). It is checked against feeds.clone-ddos.org before anything is installed.
-# The device then starts WITHOUT a list: its first report (machine name + address) shows in the subscriber area,
-# where the subscriber validates it ("is this really my machine?") and activates the list.
-title "7. Inscription de l'équipement" "7. Device enrolment"
-k="$KEY"
-if [ -z "$k" ] && [ -n "$IKEY" ]; then
-    ask "Garder l'équipement actuel (clé …${IKEY: -6}) ?" "Keep the current device (key …${IKEY: -6})?" && k="$IKEY"
-fi
-for try in 1 2 3 4; do
-    [ "$try" = 4 ] && die "trop d'essais" "too many attempts"
-    if [ -z "$k" ]; then
-        [ "$TTY" = 1 ] || die "pas de terminal : donnez la clé de l'équipement avec --key" "no terminal: give the device key with --key"
-        printf '  ? %s ' "$(T "Collez la clé de l'équipement (espace abonné › Équipements), ou Q pour quitter :" "Paste the device key (subscriber area › Devices), or Q to quit:")" >/dev/tty
-        read -r k </dev/tty || k=""
-        isq "$k" && quit
-    fi
-    k="$(echo "$k" | grep -oE '[a-f0-9]{40}' | head -1)"
-    if [ -z "$k" ]; then say "  ${R}✗ ce n'est pas une clé d'équipement (40 caractères 0-9 a-f)$N" "  ${R}✗ not a device key (40 characters 0-9 a-f)$N"; [ "$TTY" = 1 ] || exit 1; continue; fi
+# ── 7. account link ──────────────────────────────────────────────────────────
+# No question (12/12/2026): the software is installed first, the server is linked to an account afterwards
+# (cddos-feed-server link; later: a code validated in the subscriber area, item 81). Update: the current link is kept.
+# --key stays for unattended installs: the key is checked, then written.
+title "7. Compte clone-DDOS" "7. clone-DDOS account"
+URL=""; k=""
+[ "$INST" = 1 ] && URL="$(cget FEED_URL)"
+if [ -n "$KEY" ]; then
+    k="$(echo "$KEY" | grep -oE '[a-f0-9]{40}' | head -1)"
+    [ -n "$k" ] || die "--key : ce n'est pas une clé d'équipement" "--key: not a device key"
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://feeds.clone-ddos.org/v1/$k/blocklist.txt")"
     case "$code" in
-        200|304) URL="https://feeds.clone-ddos.org/v1/$k/blocklist.txt"; ok "clé reconnue" "key accepted"; break;;
-        404) say "  ${R}✗ clé inconnue ou révoquée$N" "  ${R}✗ unknown or revoked key$N"; k=""; [ "$TTY" = 1 ] || exit 1;;
-        *) die "feeds.clone-ddos.org injoignable (HTTP $code) : vérifiez l'accès HTTPS sortant" "feeds.clone-ddos.org unreachable (HTTP $code): check outgoing HTTPS";;
+        200|304) URL="https://feeds.clone-ddos.org/v1/$k/blocklist.txt"; ok "clé reconnue" "key accepted";;
+        404) die "clé inconnue ou révoquée" "unknown or revoked key";;
+        *) die "feeds.clone-ddos.org injoignable (HTTP $code)" "feeds.clone-ddos.org unreachable (HTTP $code)";;
     esac
-done
+fi
+k="$(echo "$URL" | grep -oE '[a-f0-9]{40}' | head -1)"
+if [ -n "$k" ]; then ok "relié à un équipement de votre compte (clé …${k: -6}), conservé" "linked to a device of your account (key …${k: -6}), kept"
+else warn "pas encore relié à un compte : installé sans liste, rien n'est filtré" "not linked to an account yet: installed without a list, nothing is filtered"; fi
 
 # ── 8. installation ──────────────────────────────────────────────────────────
 if [ "$INST" = 1 ]; then title "8. Mise à jour ${IVER:-?} → $VERSION" "8. Update ${IVER:-?} → $VERSION"; else title "8. Installation" "8. Installation"; fi
@@ -401,15 +394,16 @@ done
 ok "logiciel téléchargé" "software downloaded"
 chmod 755 "$TMP/install.sh" "$TMP/cddos-feed-server"
 new=1; [ -f /etc/cddos-feed-server/feed.conf ] && new=0
-bash "$TMP/install.sh" --url "$URL" --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
+bash "$TMP/install.sh" ${URL:+--url "$URL"} --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
 # the choices of B (and the device of step 7) are written into the configuration, new or existing; MODE is kept
 cset() { if grep -q "^$1=" "$CONF"; then sed -i "s#^$1=.*#$1=$2#" "$CONF"; else echo "$1=$2" >> "$CONF"; fi; }
 cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"; cset UI "$UI"
 /usr/local/bin/cddos-feed-server >/dev/null 2>&1
 if [ "$new" = 1 ]; then ok "configuration écrite : $CONF" "configuration written: $CONF"
 else ok "configuration mise à jour : $CONF (mode conservé)" "configuration updated: $CONF (mode kept)"; fi
-MODE_NOW="$(cget MODE)"
+MODE_NOW="$(cget MODE)"; [ -n "$URL" ] || MODE_NOW=unlinked
 case "$MODE_NOW" in
+    unlinked) ok "service installé, en attente du lien avec votre compte" "service installed, waiting for the link with your account";;
     block) ok "service actif (relevé chaque minute), mode BLOCAGE" "service active (fetch every minute), BLOCK mode";;
     off)   warn "mode OFF : le service ne filtre rien (cddos-feed-server observe pour reprendre)" "OFF mode: the service filters nothing (cddos-feed-server observe to resume)";;
     *)     ok "service actif (relevé chaque minute), mode OBSERVATION : rien n'est bloqué" "service active (fetch every minute), OBSERVATION mode: nothing is blocked";;
@@ -432,18 +426,23 @@ checks() {
     say "  Et dans l'espace abonné : ligne de l'équipement, « dernier relevé » et « état remonté »." \
         "  And in the subscriber area: the device row, “last fetch” and “reported status”."
 }
-if [ "$INST" = 1 ] && [ "$k" = "$IKEY" ]; then
+if [ -n "$k" ] && [ "$k" = "$IKEY" ]; then
     title "Terminé" "Done"
     ok "mise à jour faite, même équipement : rien à valider dans l'espace abonné" "update done, same device: nothing to validate in the subscriber area"
     checks; exit 0
 fi
-title "Ensuite" "Next"
-say "  1. d'ici une minute, cet équipement apparaît dans votre espace abonné, sans liste" "  1. within a minute this device shows in your subscriber area, without a list"
-say "  2. vérifiez que c'est bien cette machine ($(hostname), ${PUBIP:-?}), puis cliquez sur « valider » : la liste est chargée au relevé suivant" \
-    "  2. check it is this machine ($(hostname), ${PUBIP:-?}), then click “validate”: the list is loaded at the next fetch"
-say "  3. ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log" "  3. what would have been blocked: tail -f /var/log/cddos-feed-server.log"
-say "  4. après un jour ou deux, pour bloquer : cddos-feed-server block" "  4. after a day or two, to block: cddos-feed-server block"
-say "     revenir en arrière : cddos-feed-server observe  ·  tout arrêter : cddos-feed-server off" "     go back: cddos-feed-server observe  ·  stop everything: cddos-feed-server off"
+title "Ensuite : relier ce serveur à votre compte" "Next: link this server to your account"
+if [ -z "$k" ]; then
+    say "  1. espace abonné https://my.clone-ddos.org/ (compte gratuit) › Équipements › ajouter « Serveur Linux » : copiez sa clé" \
+        "  1. subscriber area https://my.clone-ddos.org/ (free account) › Devices › add “Linux server”: copy its key"
+    say "  2. ici : ${B}cddos-feed-server link${N} et collez la clé (elle est vérifiée, jamais gardée dans l'historique)" \
+        "  2. here: ${B}cddos-feed-server link${N} and paste the key (it is checked, never kept in the history)"
+    n=3
+else n=1; fi
+say "  $n. dans l'espace abonné, vérifiez que c'est bien cette machine ($(hostname)), puis « valider » : la liste est chargée au relevé suivant" \
+    "  $n. in the subscriber area, check it is this machine ($(hostname)), then “validate”: the list is loaded at the next fetch"
+say "     ensuite : ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log ; après un jour ou deux : cddos-feed-server block" \
+    "     then: what would have been blocked: tail -f /var/log/cddos-feed-server.log; after a day or two: cddos-feed-server block"
 checks
 exit 0
 }

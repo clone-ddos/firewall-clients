@@ -4,6 +4,15 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## Unreleased (main)
+
+- `linux-server/setup.sh`: the installation asks no key any more. Step 7 keeps the current link on an update; a new
+  server is installed **not linked to an account** (nothing filtered, nothing sent). `--key` stays for unattended
+  installs. "Next" explains how to link it.
+- `cddos-feed-server`: runs without `FEED_URL` (not linked: no table, logged once a day, `status` says so);
+  new command `cddos-feed-server link` (device key typed on the terminal, checked, then written).
+- `install.sh`: `--url` optional.
+
 ## 0.5.0 — 2026-12-12
 
 First version of the one-command installation (replaces the test versions 0.4.0 to 0.4.10 published the same day).

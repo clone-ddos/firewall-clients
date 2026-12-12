@@ -9,7 +9,7 @@
 #  Nothing else in your firewall is touched; outgoing traffic is never filtered.
 #
 #  Run every minute by cddos-feed-server.timer. Configuration: /etc/cddos-feed-server/feed.conf
-#    FEED_URL=https://feeds.clone-ddos.org/v1/<key>/blocklist.txt
+#    FEED_URL=https://feeds.clone-ddos.org/v1/<key>/blocklist.txt   empty = installed, not linked to an account yet
 #    MODE=observe | block | off      observe = log what WOULD be blocked, without blocking (start with it)
 #    PORTS_TCP=22,80,443             empty = all TCP ports
 #    PORTS_UDP=53                    empty = all UDP ports ; "none" = do not filter UDP
@@ -20,6 +20,7 @@
 #  cddos-feed-server status     show mode, entries, counters
 #  cddos-feed-server stop       remove the table (firewall back to its previous state)
 #  cddos-feed-server block | observe | off   switch MODE in the configuration and apply it now
+#  cddos-feed-server link       link this server to your clone-DDOS account (device key typed on the terminal)
 #
 #  Exchanges with clone-DDOS: docs/PROTOCOL.md. Local log: /var/log/cddos-feed-server.log
 # =============================================================================
@@ -34,6 +35,7 @@ NFT = '/usr/sbin/nft' if os.path.exists('/usr/sbin/nft') else 'nft'
 T = 'inet cddos_feed'
 UA = 'cddos-feed-server/' + VERSION
 SETUP = 'curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-server/setup.sh | bash'
+FEED_RE = r'^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$'
 PRIVATE = [ipaddress.ip_network(n) for n in ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
                                              '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/3')]
 
@@ -51,8 +53,8 @@ def conf():
     for l in open(CONF):
         if '=' in l and not l.lstrip().startswith('#'):
             k, v = l.split('=', 1); c[k.strip()] = v.strip().strip('"\'')
-    if not re.match(r'^https://feeds\.clone-ddos\.org/v1/[a-f0-9]{40}/blocklist\.txt$', c['FEED_URL']):
-        log('FEED_URL missing or invalid in ' + CONF); sys.exit(1)
+    if c['FEED_URL'] and not re.match(FEED_RE, c['FEED_URL']):
+        log('FEED_URL invalid in ' + CONF); sys.exit(1)
     if c['MODE'] not in ('observe', 'block', 'off'): c['MODE'] = 'observe'
     return c
 
@@ -198,12 +200,48 @@ def stop():
 def status():
     f = os.path.join(STATE, 'latest'); latest = open(f).read().strip() if os.path.exists(f) else ''
     print(f'cddos-feed-server {VERSION}' + (f' · update available: {latest} ({SETUP})' if latest and newer(latest, VERSION) else ' · up to date' if latest else ''))
+    try: linked = bool(conf()['FEED_URL'])
+    except SystemExit: linked = True
+    if not linked: print('installed, not linked to a clone-DDOS account: nothing is filtered — to link it: cddos-feed-server link'); return
     out = nft('list', 'table', *T.split()).stdout
     if not out: print('not running (no table inet cddos_feed)'); return
     mode = 'block' if 'CDDOS_FEED_BLK' in out else 'observe'
     n = len(re.findall(r'\d+\.\d+\.\d+\.\d+', out.split('set allow_ips')[0]))
     print(f'mode: {mode} · list entries: {n}')
     for m in re.finditer(r'((?:tcp|udp) dport[^\n]*?|meta l4proto \w+[^\n]*?)counter packets (\d+)', out): print('  ', m.group(0).strip())
+
+
+def setconf(k, v):
+    txt = open(CONF).read() if os.path.exists(CONF) else ''
+    txt = re.sub(r'(?m)^' + k + '=.*$', k + '=' + v, txt) if re.search(r'(?m)^' + k + '=', txt) else txt.rstrip('\n') + '\n' + k + '=' + v + '\n'
+    fd = os.open(CONF, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f: f.write(txt)
+    os.chmod(CONF, 0o600)
+
+
+def link():
+    # Until the code enrolment exists: the device key is created in the subscriber area and typed HERE (not in the
+    # command line: not kept in the shell history, not visible in the process list). Checked before it is written.
+    if not sys.stdin.isatty(): print('run it on a terminal'); sys.exit(1)
+    for _ in range(3):
+        k = input('Device key (subscriber area > Devices), or Q to quit: ').strip()
+        if k.lower() in ('q', 'quit', 'quitter'): print('nothing changed'); return
+        m = re.search(r'[a-f0-9]{40}', k)
+        if not m: print('  not a device key (40 characters 0-9 a-f)'); continue
+        url = f'https://feeds.clone-ddos.org/v1/{m.group(0)}/blocklist.txt'
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=20).close()
+        except urllib.error.HTTPError as e:
+            if e.code == 404: print('  unknown or revoked key'); continue
+            print(f'  feeds.clone-ddos.org: HTTP {e.code}'); sys.exit(1)
+        except OSError as e: print(f'  feeds.clone-ddos.org unreachable: {e}'); sys.exit(1)
+        for f in ('etag', 'list.txt', 'loaded.sha1'):
+            try: os.remove(os.path.join(STATE, f))
+            except OSError: pass
+        setconf('FEED_URL', url); log('linked to a clone-DDOS device (key ...' + m.group(0)[-6:] + ')')
+        print('linked. Next: in the subscriber area, check this machine (' + socket.gethostname() + ') and click "validate".')
+        return True
+    print('too many attempts'); sys.exit(1)
 
 
 def main():
@@ -217,9 +255,18 @@ def main():
             with open(CONF, 'w') as f: f.write(txt)
             log('mode set to ' + m + ' (command line)'); print('mode: ' + m)
             break
-    if 'status' in sys.argv[1:]: status(); return
     os.makedirs(STATE, mode=0o700, exist_ok=True)
+    if 'link' in sys.argv[1:]:
+        if not link(): return
+    if 'status' in sys.argv[1:]: status(); return
     c = conf()
+    if not c['FEED_URL']:   # installed, not linked to an account yet: nothing is filtered, nothing is sent
+        if nft('list', 'table', *T.split()).returncode == 0: stop()
+        f = os.path.join(STATE, 'unlinked.day')
+        if not (os.path.exists(f) and open(f).read() == time.strftime('%Y-%m-%d')):
+            log('not linked to a clone-DDOS account: nothing is filtered (cddos-feed-server link)')
+            open(f, 'w').write(time.strftime('%Y-%m-%d'))
+        return
     if c['MODE'] == 'off':
         if nft('list', 'table', *T.split()).returncode == 0: stop()
         for f in ('rules.sig', 'loaded.sha1'):
