@@ -98,7 +98,8 @@ scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else prin
 # language, first question of the script (on a terminal, unless --lang / --yes)
 if [ "$TTY" = 1 ] && [ -z "$LNG" ]; then
     d=$([ "$FR" = 1 ] && echo 1 || echo 2)
-    printf '%sclone-DDOS%s — Langue / Language :  %s1%s Français   %s2%s English   %sQ%s quitter / quit\n' "$B" "$N" "$B" "$N" "$B" "$N" "$B" "$N"
+    printf '%sclone-DDOS — check and installation%s v%s\n\n' "$B" "$N" "$VERSION"
+    printf 'Langue / Language :  %s1%s Français   %s2%s English   %sQ%s quitter / quit\n' "$B" "$N" "$B" "$N" "$B" "$N"
     while :; do
         printf '  ? [%s] ' "$d"; read -r c </dev/tty || c=""
         isq "$c" && { echo "  quit"; exit 0; }
