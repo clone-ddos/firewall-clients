@@ -366,7 +366,7 @@ nft add table inet cddos_setup_test 2>/dev/null && nft delete table inet cddos_s
 # No question (12/12/2026): the software is installed first, the server is linked to an account afterwards
 # (cddos-feed-server link; later: a code validated in the subscriber area, item 81). Update: the current link is kept.
 # --key stays for unattended installs: the key is checked, then written.
-title "7. Compte clone-DDOS" "7. clone-DDOS account"
+title "7. clone-DDOS feed server" "7. clone-DDOS feed server"
 URL=""; k=""
 [ "$INST" = 1 ] && URL="$(cget FEED_URL)"
 if [ -n "$KEY" ]; then
@@ -380,8 +380,8 @@ if [ -n "$KEY" ]; then
     esac
 fi
 k="$(echo "$URL" | grep -oE '[a-f0-9]{40}' | head -1)"
-if [ -n "$k" ]; then ok "relié à un équipement de votre compte (clé …${k: -6}), conservé" "linked to a device of your account (key …${k: -6}), kept"
-else warn "pas encore relié à un compte : installé sans liste, rien n'est filtré" "not linked to an account yet: installed without a list, nothing is filtered"; fi
+if [ -n "$k" ]; then ok "relié (clé …${k: -6})" "linked (key …${k: -6})"
+else warn "non installé" "not installed"; fi
 
 # ── 8. installation ──────────────────────────────────────────────────────────
 if [ "$INST" = 1 ]; then title "8. Mise à jour ${IVER:-?} → $VERSION" "8. Update ${IVER:-?} → $VERSION"; else title "8. Installation" "8. Installation"; fi
