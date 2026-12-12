@@ -4,6 +4,10 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.10 — 2026-12-12
+
+- `linux-server/setup.sh`: "clone-DDOS is not installed on this machine yet" instead of "not installed yet: full installation".
+
 ## 0.4.9 — 2026-12-12
 
 - `linux-server/setup.sh`: first screen titled "clone-DDOS — check and installation", language question below it.

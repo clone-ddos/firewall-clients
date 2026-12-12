@@ -148,7 +148,7 @@ if [ -f "$CONF" ] || [ -x /usr/local/bin/cddos-feed-server ]; then
     warn "déjà installé : relancer le script fait une MISE À JOUR (logiciel remplacé, configuration et équipement conservés)" \
          "already installed: running the script again is an UPDATE (software replaced, configuration and device kept)"
 else
-    warn "pas encore installé : installation complète" "not installed yet: full installation"
+    warn "clone-DDOS n'est pas encore installé sur cette machine" "clone-DDOS is not installed on this machine yet"
 fi
 
 title "1. Système" "1. System"
