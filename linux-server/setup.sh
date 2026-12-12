@@ -94,8 +94,28 @@ scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else prin
 
 [ -t 1 ] && printf '\033[H\033[2J\033[3J'   # clear the screen (and scrollback) on a terminal only
 printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup") v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")" "$N"
-[ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
+
+# ── menu (on a terminal, without --dry-run / --yes) ──────────────────────────
+MENU=0
+if [ "$DRY" = 0 ] && [ "$TTY" = 1 ]; then
+    MENU=1
+    if [ -f /etc/cddos-feed-server/feed.conf ]; then m1="$(T "Mettre à jour" "Update")"; else m1="$(T "Installer" "Install")"; fi
+    echo
+    say "Que voulez-vous faire ?" "What do you want to do?"
+    say "  ${B}1${N}  $m1 : état des lieux, vos choix, puis chaque action demandée avant d'être faite" \
+        "  ${B}1${N}  $m1: inventory, your choices, then each action asked before it is done"
+    say "  ${B}2${N}  État des lieux seulement (simulation : rien n'est modifié)" \
+        "  ${B}2${N}  Inventory only (dry run: nothing is changed)"
+    say "  ${B}Q${N}  Quitter" "  ${B}Q${N}  Quit"
+    while :; do
+        printf '  ? %s ' "$(T "Votre choix [1] :" "Your choice [1]:")"
+        read -r c </dev/tty || c=""
+        isq "$c" && quit
+        case "${c:-1}" in 1) break;; 2) DRY=1; break;; esac
+    done
+fi
+[ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 
 # =============================================================================
 part "A. État des lieux (lecture seule, rien n'est modifié)" "A. Inventory (read only, nothing is changed)"
@@ -307,7 +327,13 @@ ALLOW="$(edit "liste blanche" "allowlist" "${ALLOW:-}")" || quit
 part "C. Actions" "C. Actions"
 # =============================================================================
 if [ "$DRY" = 1 ]; then
-    say "  simulation terminée : relancez sans --dry-run pour installer" "  dry run done: run again without --dry-run to install"; exit 0
+    say "  simulation terminée : rien n'a été modifié" "  dry run done: nothing was changed"
+    # chosen from the menu: the inventory and choices are done, the installation can follow right away
+    if [ "$MENU" = 1 ] && ask "Continuer avec l'installation, avec ces choix ?" "Go on with the installation, with these choices?"; then DRY=0
+    else
+        [ "$MENU" = 1 ] || say "  pour installer : relancez sans --dry-run" "  to install: run again without --dry-run"
+        exit 0
+    fi
 fi
 
 # ── 6. missing packages ──────────────────────────────────────────────────────
