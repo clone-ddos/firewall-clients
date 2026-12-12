@@ -109,33 +109,13 @@ fi
 printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup") v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")" "$N"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 
-# ── menu (on a terminal, without --dry-run / --yes) ──────────────────────────
+# ── edition (the choice itself is the last question of part B, after the inventory) ──
 # Two editions of the client application (12/12/2026): LIGHT = protection + interface in the terminal (curses, over
 # SSH); WEB = the same + a local web page (127.0.0.1, reached through an SSH tunnel). The choice is kept in feed.conf
 # (UI=light|web). The interfaces themselves come with a later version: until then both install the protection only.
 UI_READY=0
 [ -n "$UI" ] || UI="$(sed -n 's/^UI=//p' /etc/cddos-feed-server/feed.conf 2>/dev/null | tail -1)"
 case "$UI" in light|web) ;; *) UI=light;; esac
-MENU=0
-if [ "$DRY" = 0 ] && [ "$TTY" = 1 ]; then
-    MENU=1
-    if [ -f /etc/cddos-feed-server/feed.conf ]; then m1="$(T "Mettre à jour" "Update")"; else m1="$(T "Installer" "Install")"; fi
-    soon=""; [ "$UI_READY" = 1 ] || soon=" $D$(T "(interface à venir)" "(interface coming)")$N"
-    echo
-    say "Que voulez-vous faire ?" "What do you want to do?"
-    say "  ${B}1${N}  $m1 cddos-feed — version légère : interface dans le terminal (SSH)$soon" \
-        "  ${B}1${N}  $m1 cddos-feed — light edition: interface in the terminal (SSH)$soon"
-    say "  ${B}2${N}  $m1 cddos-feed — version web : terminal + page web locale (tunnel SSH)$soon" \
-        "  ${B}2${N}  $m1 cddos-feed — web edition: terminal + local web page (SSH tunnel)$soon"
-    say "  ${B}Q${N}  Quitter" "  ${B}Q${N}  Quit"
-    d=1; [ "$UI" = web ] && d=2
-    while :; do
-        printf '  ? %s ' "$(T "Votre choix [$d] :" "Your choice [$d]:")"
-        read -r c </dev/tty || c=""
-        isq "$c" && quit
-        case "${c:-$d}" in 1) UI=light; break;; 2) UI=web; break;; esac
-    done
-fi
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 
 # =============================================================================
@@ -335,25 +315,34 @@ say "  Ce qui va être fait :" "  What will be done:"
 say "    6. paquets nécessaires : ${miss:-rien à installer}" "    6. required packages: ${miss:-nothing to install}"
 if [ -n "$IKEY" ]; then say "    7. équipement : l'actuel (clé …${IKEY: -6}) ou un autre" "    7. device: the current one (key …${IKEY: -6}) or another"
 else say "    7. inscription : la clé de l'équipement vous sera demandée (espace abonné › Équipements)" "    7. enrolment: you will be asked for the device key (subscriber area › Devices)"; fi
-if [ "$UI" = web ]; then ed_fr="version web (terminal + page web locale)"; ed_en="web edition (terminal + local web page)"
-else ed_fr="version légère (interface dans le terminal)"; ed_en="light edition (interface in the terminal)"; fi
-[ "$UI_READY" = 1 ] || { ed_fr="$ed_fr — interface à venir dans une prochaine version, protection seule pour l'instant"; ed_en="$ed_en — interface coming in a later version, protection only for now"; }
 if [ "$INST" = 1 ]; then say "    8. mise à jour ${IVER:-?} → $VERSION, configuration conservée (mode $(cget MODE))" "    8. update ${IVER:-?} → $VERSION, configuration kept (mode $(cget MODE))"
 else say "    8. installation en observation, sans liste : rien n'est bloqué" "    8. installation in observation mode, without a list: nothing is blocked"
      say "       tous les ports surveillés ; jamais filtrée : ${ALLOW:-—} (réglages ensuite dans l'application)" \
          "       every port watched; never filtered: ${ALLOW:-—} (settings later in the application)"; fi
-say "       $ed_fr" "       $ed_en"
 echo
-if [ "$DRY" = 1 ]; then
-    say "  simulation terminée : rien n'a été modifié" "  dry run done: nothing was changed"
-    # chosen from the menu: the inventory is done, the installation can follow right away
-    if [ "$MENU" = 1 ] && ask "Installer cddos-feed maintenant ?" "Install cddos-feed now?"; then DRY=0
-    else
-        [ "$MENU" = 1 ] || say "  pour installer : relancez sans --dry-run" "  to install: run again without --dry-run"
-        exit 0
-    fi
-else
-    ask "Prêt à installer cddos-feed ?" "Ready to install cddos-feed?" || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
+if [ "$DRY" = 1 ]; then   # tests only (--dry-run): stop after the inventory
+    say "  simulation terminée : rien n'a été modifié" "  dry run done: nothing was changed"; exit 0
+fi
+# The question: which edition to install (or Q). Every run starts with the inventory above, so the current state is
+# always checked first; stopping here changes nothing. Without a terminal (--yes): edition from --ui / feed.conf.
+if [ "$TTY" = 1 ]; then
+    if [ "$INST" = 1 ]; then m1="$(T "Mettre à jour" "Update")"; else m1="$(T "Installer" "Install")"; fi
+    soon=""; [ "$UI_READY" = 1 ] || soon=" $D$(T "(interface à venir)" "(interface coming)")$N"
+    say "  Que voulez-vous faire ?" "  What do you want to do?"
+    say "    ${B}1${N}  $m1 — version légère : interface dans le terminal (SSH)$soon" \
+        "    ${B}1${N}  $m1 — light edition: interface in the terminal (SSH)$soon"
+    say "    ${B}2${N}  $m1 — version web : terminal + page web locale (tunnel SSH)$soon" \
+        "    ${B}2${N}  $m1 — web edition: terminal + local web page (SSH tunnel)$soon"
+    say "    ${B}Q${N}  Quitter : rien n'est modifié" "    ${B}Q${N}  Quit: nothing is changed"
+    [ "$UI_READY" = 1 ] || say "    pour l'instant, les deux installent la protection seule ; l'interface arrivera avec une mise à jour" \
+                               "    for now both install the protection only; the interface will come with an update"
+    d=1; [ "$UI" = web ] && d=2
+    while :; do
+        printf '  ? %s ' "$(T "Votre choix [$d] :" "Your choice [$d]:")"
+        read -r c </dev/tty || c=""
+        isq "$c" && quit
+        case "${c:-$d}" in 1) UI=light; break;; 2) UI=web; break;; esac
+    done
 fi
 
 # =============================================================================
