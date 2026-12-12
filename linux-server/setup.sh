@@ -40,14 +40,16 @@ while [ $# -gt 0 ]; do case "$1" in
 case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
 T()    { if [ "$FR" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }   # pick the text of the user's language
 say()  { T "$1" "$2"; echo; }
-ok()   { say "  ✓ $1" "  ✓ $2"; }
-warn() { say "  ! $1" "  ! $2"; }
-die()  { say "  ✗ $1" "  ✗ $2"; exit 1; }
-title(){ echo; printf '\033[1m%s\033[0m\n' "$(T "$1" "$2")"; }
-part() { echo; printf '\033[1;36m══ %s ══\033[0m\n' "$(T "$1" "$2")"; }
+# colours (only on a terminal): green = ok, yellow = warning, red = error / missing, grey = not present
+if [ -t 1 ]; then G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; D=$'\033[90m'; B=$'\033[1m'; C=$'\033[1;36m'; N=$'\033[0m'; else G=; Y=; R=; D=; B=; C=; N=; fi
+ok()   { say "  ${G}✓${N} $1" "  ${G}✓${N} $2"; }
+warn() { say "  ${Y}! $1${N}" "  ${Y}! $2${N}"; }
+die()  { say "  ${R}✗ $1${N}" "  ${R}✗ $2${N}"; exit 1; }
+title(){ echo; printf '%s%s%s\n' "$B" "$(T "$1" "$2")" "$N"; }
+part() { echo; printf '%s══ %s ══%s\n' "$C" "$(T "$1" "$2")" "$N"; }
 # tbl: TAB-separated lines on stdin, the first one is the header; prints an aligned table. Widths are counted in
 # characters whatever the locale (UTF-8 continuation bytes removed); empty cells are kept (\x1f is not a blank for read).
-wid() { printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c; }
+wid() { printf '%s' "$1" | sed $'s/\033\\[[0-9;]*m//g' | LC_ALL=C tr -d '\200-\277' | wc -c; }   # colour codes take no room
 tbl() {
     local -a rows w c; local l i n=0 x
     mapfile -t rows
@@ -76,9 +78,9 @@ edit() {  # edit "label FR" "label EN" value -> new value (Enter = keep)
     echo "${r:-$3}" | tr -d ' '
 }
 PRIV='^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.|127\.|f[cd]|fe80|::1$)'
-scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else T "publique" "public"; fi; }
+scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else printf '%s' "$G$(T "publique" "public")$N"; fi; }
 
-printf '\033[1mclone-DDOS — %s\033[0m\n' "$(T "installation de la protection du serveur" "server protection setup")"
+printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup")" "$N"
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 
@@ -97,11 +99,11 @@ command -v nft >/dev/null || need+=(nftables)
 [ "$py_ok" = 1 ] || need+=(python3)
 command -v ss >/dev/null || need+=(iproute2)
 command -v curl >/dev/null || need+=(curl)
-yes_="$(T "✓ présent" "✓ present")"; no_="$(T "✗ manquant" "✗ missing")"
+yes_="$G$(T "✓ présent" "✓ present")$N"; no_="$R$(T "✗ manquant" "✗ missing")$N"
 {
     printf '%s\t%s\t%s\n' "$(T "Élément" "Item")" "$(T "État" "Status")" "$(T "Détail" "Detail")"
-    printf '%s\t%s\t%s\n' "Distribution" "✓" "${PRETTY_NAME:-?}"
-    printf '%s\t%s\t%s\n' "$(T "Noyau" "Kernel")" "✓" "$(uname -r)"
+    printf '%s\t%s\t%s\n' "Distribution" "$G✓$N" "${PRETTY_NAME:-?}"
+    printf '%s\t%s\t%s\n' "$(T "Noyau" "Kernel")" "$G✓$N" "$(uname -r)"
     printf '%s\t%s\t%s\n' "systemd" "$(command -v systemctl >/dev/null && echo "$yes_" || echo "$no_")" "$(systemctl --version 2>/dev/null | head -1)"
     printf '%s\t%s\t%s\n' "$(T "Gestionnaire de paquets" "Package manager")" "$([ -n "$PM" ] && echo "$yes_" || echo "$no_")" "${PM:-—}"
     printf '%s\t%s\t%s\n' "nftables" "$(command -v nft >/dev/null && echo "$yes_" || echo "$no_")" "$(nft --version 2>/dev/null)"
@@ -118,7 +120,7 @@ PUBIP=""
     printf '%s\t%s\t%s\t%s\n' "Interface" "$(T "État" "State")" "$(T "Adresses" "Addresses")" "$(T "Portée" "Scope")"
     for i in $(ip -o link show 2>/dev/null | awk -F': ' '{sub(/@.*/,"",$2); print $2}'); do
         case "$i" in lo|veth*) continue;; esac
-        st="$(ip -o link show dev "$i" 2>/dev/null | grep -q 'state UP\|LOWER_UP' && echo UP || echo DOWN)"
+        st="$(ip -o link show dev "$i" 2>/dev/null | grep -q 'state UP\|LOWER_UP' && echo "${G}UP$N" || echo "${R}DOWN$N")"
         addrs="$(ip -o addr show dev "$i" scope global 2>/dev/null | awk '{sub(/\/.*/,"",$4); print $4}')"
         if [ -z "$addrs" ]; then printf '%s\t%s\t%s\t%s\n' "$i" "$st" "—" ""; continue; fi
         first=1
@@ -144,7 +146,7 @@ fi
 
 # ── 3. firewall ──────────────────────────────────────────────────────────────
 title "3. Pare-feu en place" "3. Firewall in place"
-act_="$(T "actif" "active")"; ina_="$(T "inactif" "inactive")"; abs_="$(T "absent" "not installed")"
+act_="$G$(T "actif" "active")$N"; ina_="$Y$(T "inactif" "inactive")$N"; abs_="$D$(T "absent" "not installed")$N"
 {
     printf '%s\t%s\t%s\n' "$(T "Composant" "Component")" "$(T "État" "Status")" "$(T "Détail" "Detail")"
     if command -v firewall-cmd >/dev/null; then
@@ -177,7 +179,7 @@ act_="$(T "actif" "active")"; ina_="$(T "inactif" "inactive")"; abs_="$(T "absen
         printf '%s\t%s\t%s\n' "fail2ban" "$act_" "$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p')"
     else printf '%s\t%s\t%s\n' "fail2ban" "$( command -v fail2ban-client >/dev/null && echo "$ina_" || echo "$abs_")" ""; fi
     if [ -f /etc/cddos-feed-server/feed.conf ]; then
-        printf '%s\t%s\t%s\n' "clone-DDOS" "$(T "déjà installé" "already installed")" "$(sed -n 's/^MODE=//p' /etc/cddos-feed-server/feed.conf) — $(T "configuration conservée" "configuration kept")"
+        printf '%s\t%s\t%s\n' "clone-DDOS" "$Y$(T "déjà installé" "already installed")$N" "$(sed -n 's/^MODE=//p' /etc/cddos-feed-server/feed.conf) — $(T "configuration conservée" "configuration kept")"
     fi
 } | tbl
 ok "rien de tout cela n'est modifié : clone-DDOS ajoute sa propre table (inet cddos_feed)" "none of this is changed: clone-DDOS adds its own table (inet cddos_feed)"
@@ -209,7 +211,7 @@ SCAN="$(scan)"
         a="$( { printf '%s\n' $a | grep -vE "$PRIV"; printf '%s\n' $a | grep -E "$PRIV"; } | paste -sd' ' -)"   # public first
         set -- $a; [ $# -gt 3 ] && a="$1,$2,$3 +$(( $# - 3 ))" || a="$(echo "$*" | tr ' ' ',')"
         # behind a router (no public address): "internet" only if the router forwards the port to this machine
-        printf '%s\t%s\t%s\t%s\t%s\n' "$pr" "$p" "$n" "$a" "$([ "$sc" = pub ] && { [ -n "$PUBIP" ] && T "Internet" "internet" || T "si le routeur le redirige" "if the router forwards it"; } || T "réseau local" "local network")"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$pr" "$p" "$n" "$a" "$([ "$sc" = pub ] && { [ -n "$PUBIP" ] && printf '%s' "$Y$(T "Internet" "internet")$N" || printf '%s' "$Y$(T "si le routeur le redirige" "if the router forwards it")$N"; } || T "réseau local" "local network")"
     done
 } | tbl
 
@@ -286,11 +288,11 @@ for try in 1 2 3 4; do
         read -r k </dev/tty || k=""
     fi
     k="$(echo "$k" | grep -oE '[a-f0-9]{40}' | head -1)"
-    if [ -z "$k" ]; then say "  ✗ ce n'est pas une clé d'équipement (40 caractères 0-9 a-f)" "  ✗ not a device key (40 characters 0-9 a-f)"; [ "$TTY" = 1 ] || exit 1; continue; fi
+    if [ -z "$k" ]; then say "  ${R}✗ ce n'est pas une clé d'équipement (40 caractères 0-9 a-f)$N" "  ${R}✗ not a device key (40 characters 0-9 a-f)$N"; [ "$TTY" = 1 ] || exit 1; continue; fi
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://feeds.clone-ddos.org/v1/$k/blocklist.txt")"
     case "$code" in
         200|304) URL="https://feeds.clone-ddos.org/v1/$k/blocklist.txt"; ok "clé reconnue" "key accepted"; break;;
-        404) say "  ✗ clé inconnue ou révoquée" "  ✗ unknown or revoked key"; k=""; [ "$TTY" = 1 ] || exit 1;;
+        404) say "  ${R}✗ clé inconnue ou révoquée$N" "  ${R}✗ unknown or revoked key$N"; k=""; [ "$TTY" = 1 ] || exit 1;;
         *) die "feeds.clone-ddos.org injoignable (HTTP $code) : vérifiez l'accès HTTPS sortant" "feeds.clone-ddos.org unreachable (HTTP $code): check outgoing HTTPS";;
     esac
 done
