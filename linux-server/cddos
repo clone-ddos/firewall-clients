@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  cddos — clone-DDOS, light edition: what is happening on this server, in the terminal (over SSH)
+#  https://github.com/clone-ddos/firewall-clients · MIT
+#
+#  Free, read only: it LOOKS at this machine (firewall in place, listening ports and their exposure, connection
+#  attempts seen in the logs, the clone-DDOS client if installed) and changes nothing. It sends nothing anywhere
+#  and makes no network request: everything shown comes from this machine.
+#
+#  cddos                full-screen interface (keys: 1-4 or Tab = page, arrows/PgUp/PgDn = scroll, R = refresh, Q = quit)
+#  cddos --text [page]  the same, printed (page: summary, protection, attempts, clone-ddos, all)
+#  cddos --version
+# =============================================================================
+import ipaddress, json, locale, os, re, socket, subprocess, sys, time
+from collections import Counter
+
+VERSION = '0.5.0'   # same number for the whole repository (file VERSION, tag v0.5.0)
+CONF = '/etc/cddos-feed-server/feed.conf'
+FEED_LOG = '/var/log/cddos-feed-server.log'
+RISKY = {3306: 'MySQL/MariaDB', 5432: 'PostgreSQL', 6379: 'Redis', 27017: 'MongoDB', 11211: 'Memcached',
+         9200: 'Elasticsearch', 2375: 'Docker API', 5984: 'CouchDB', 1433: 'SQL Server', 23: 'Telnet', 445: 'SMB',
+         139: 'NetBIOS', 3389: 'RDP', 5900: 'VNC', 111: 'rpcbind', 2049: 'NFS'}
+
+
+def readconf():
+    c = {}
+    try:
+        for l in open(CONF):
+            if '=' in l and not l.lstrip().startswith('#'):
+                k, v = l.split('=', 1); c[k.strip()] = v.strip().strip('"\'')
+    except OSError: pass
+    return c
+
+
+CF = readconf()
+FR = (CF.get('LANG') or os.environ.get('LC_ALL') or os.environ.get('LANG') or '').lower().startswith('fr')
+
+
+def T(fr, en): return fr if FR else en
+
+
+def sh(*cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+                              timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError): return ''
+
+
+def have(c): return any(os.access(os.path.join(p, c), os.X_OK) for p in os.environ.get('PATH', '/usr/sbin:/usr/bin').split(':') + ['/usr/sbin', '/sbin'])
+
+
+def public(a):
+    try: return ipaddress.ip_address(a).is_global
+    except ValueError: return False
+
+
+# ── collection (read only) ───────────────────────────────────────────────────
+def collect():
+    d = {'at': time.time(), 'host': socket.gethostname(), 'fwd_open': None}
+    osr = {}
+    try:
+        for l in open('/etc/os-release'):
+            if '=' in l: k, v = l.rstrip('\n').split('=', 1); osr[k] = v.strip('"')
+    except OSError: pass
+    d['os'] = osr.get('PRETTY_NAME', '?'); d['kernel'] = os.uname().release
+
+    # addresses
+    d['addrs'] = []
+    for l in sh('ip', '-o', 'addr', 'show').splitlines():
+        m = re.match(r'\d+:\s+(\S+)\s+inet6?\s+([0-9a-f.:]+)/(\d+)', l)
+        if m and m.group(1) != 'lo' and not m.group(2).startswith('fe80'):
+            d['addrs'].append((m.group(1).split('@')[0], m.group(2), public(m.group(2))))
+    d['public'] = any(p for _, a, p in d['addrs'] if ':' not in a)
+
+    # firewall
+    fw = []
+    if sh('systemctl', 'is-active', 'firewalld').strip() == 'active':
+        z = sh('firewall-cmd', '--get-default-zone').strip()
+        sv = sh('firewall-cmd', '--list-services').split(); pt = sh('firewall-cmd', '--list-ports').split()
+        fw.append(('firewalld', True, T(f'zone {z} · ouvert : ', f'zone {z} · open: ') + (' '.join(sv + pt) or '—')))
+        # ports really open in firewalld (services resolved to their ports): the others are filtered
+        op = set()
+        for x in pt + [q for v in sv for q in sh('firewall-cmd', '--info-service=' + v).split() if re.match(r'^\d+(-\d+)?/(tcp|udp)$', q)]:
+            m = re.match(r'^(\d+)(?:-(\d+))?/(tcp|udp)$', x)
+            if m:
+                for n in range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1): op.add((m.group(3), n))
+        d['fwd_open'] = op
+    if have('ufw'):
+        st = sh('ufw', 'status').splitlines()
+        on = bool(st) and 'inactive' not in st[0]
+        fw.append(('ufw', on, st[0].split(':', 1)[-1].strip() if st else '?'))
+    tables = [l.split(None, 2)[-1] for l in sh('nft', 'list', 'tables').splitlines() if l.startswith('table ')]
+    other = [t for t in tables if t not in ('inet cddos_feed',) and 'firewalld' not in t]
+    if tables: fw.append(('nftables', bool(other), ', '.join(tables)))
+    n = sum(1 for l in sh('iptables', '-S').splitlines() if l.startswith('-A '))
+    pol = re.findall(r'^-P INPUT (\w+)', sh('iptables', '-S', 'INPUT'), re.M)
+    if n or (pol and pol[0] != 'ACCEPT'):
+        fw.append(('iptables', True, T(f'{n} règles, entrée par défaut : {pol[0] if pol else "?"}', f'{n} rules, input default: {pol[0] if pol else "?"}')))
+    if have('fail2ban-client'):
+        jails = re.findall(r'Jail list:\s*(.*)', sh('fail2ban-client', 'status'))
+        jl = [j.strip() for j in jails[0].split(',')] if jails and jails[0].strip() else []
+        banned = 0
+        for j in jl:
+            m = re.search(r'Currently banned:\s*(\d+)', sh('fail2ban-client', 'status', j)); banned += int(m.group(1)) if m else 0
+        fw.append(('fail2ban', bool(jl), T(f'{len(jl)} prison(s) : {", ".join(jl) or "—"} · {banned} adresse(s) bannie(s)',
+                                           f'{len(jl)} jail(s): {", ".join(jl) or "—"} · {banned} banned address(es)')))
+    d['fw'] = fw
+    d['fw_on'] = any(on for name, on, _ in fw if name != 'fail2ban')
+
+    # listening ports
+    ports = {}
+    out = sh('ss', '-Hlntup') or '\n'.join(sh('ss', '-lntup').splitlines()[1:])
+    for l in out.splitlines():
+        f = l.split()
+        if len(f) < 5: continue
+        proto = f[0]; local = f[4]
+        host, _, port = local.rpartition(':'); host = host.strip('[]').split('%')[0]
+        if not port.isdigit(): continue
+        prog = (re.findall(r'\(\("([^"]+)"', l) or ['?'])[0]
+        if host in ('*', '0.0.0.0', '::'): scope = 'all'
+        elif host.startswith('127.') or host == '::1': scope = 'local'
+        elif public(host): scope = 'public'
+        else: scope = 'lan'
+        key = (proto, int(port))
+        rank = {'local': 0, 'lan': 1, 'public': 2, 'all': 3}
+        if key not in ports or rank[scope] > rank[ports[key][1]]: ports[key] = (prog, scope)
+    d['ports'] = []
+    for (proto, port), (prog, scope) in sorted(ports.items(), key=lambda x: (x[0][1], x[0][0])):
+        try: svc = socket.getservbyport(port, proto)
+        except OSError: svc = ''
+        if scope in ('all', 'public') and d['fwd_open'] is not None and (proto[:3], port) not in d['fwd_open']: scope = 'filtered'
+        d['ports'].append((proto, port, svc, prog, scope))
+
+    # SSH settings
+    t = sh('sshd', '-T')
+    d['ssh_pw'] = re.search(r'^passwordauthentication yes', t, re.M) is not None
+    m = re.search(r'^permitrootlogin (\S+)', t, re.M); d['ssh_root'] = m.group(1) if m else '?'
+    d['ssh_known'] = bool(t)
+
+    # connection attempts, last 24 h (SSH journal)
+    now = time.time(); hours = [0] * 24; ips = Counter(); users = Counter(); n = 0
+    j = sh('journalctl', '--since=-24h', '-o', 'short-unix', '--no-pager', 'SYSLOG_IDENTIFIER=sshd',
+           'SYSLOG_IDENTIFIER=sshd-session', timeout=40)
+    rx = re.compile(r'^(\d+)\.\d+ \S+ \S+: (?:Invalid user (\S*) from ([0-9a-f.:]+)|Failed \S+ for (?!invalid user)(\S+) from ([0-9a-f.:]+))')
+    for l in j.splitlines():
+        m = rx.match(l)
+        if not m: continue
+        ts = int(m.group(1)); u = m.group(2) if m.group(3) else m.group(4); ip = m.group(3) or m.group(5)
+        h = int((now - ts) // 3600)
+        if 0 <= h < 24: hours[23 - h] += 1
+        ips[ip] += 1; users[u or '(vide)'] += 1; n += 1
+    d['ssh'] = {'n': n, 'hours': hours, 'ips': ips.most_common(12), 'users': users.most_common(12),
+                'sources': len(ips), 'journal': bool(j)}
+
+    # clone-DDOS client
+    cd = {'installed': os.path.exists('/usr/local/bin/cddos-feed-server')}
+    if cd['installed']:
+        # version read from the file: older clients (before 0.4) do not know --version and would run a cycle instead
+        try: cd['version'] = re.search(r"^VERSION = '([0-9.]+)'", open('/usr/local/bin/cddos-feed-server').read(), re.M).group(1)
+        except (OSError, AttributeError): cd['version'] = '?'
+        cd['linked'] = bool(CF.get('FEED_URL'))
+        cd['mode'] = CF.get('MODE', 'observe')
+        cd['status'] = sh('/usr/local/bin/cddos-feed-server', 'status').splitlines()
+        obs = Counter(); bl = Counter(); tail = []
+        try:
+            lines = open(FEED_LOG, errors='replace').read().splitlines()[-5000:]
+        except OSError: lines = []
+        lim = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - 86400))
+        for l in lines:
+            if l[:19] < lim: continue
+            m = re.match(r'\S+ \S+ (OBSERVED \(not blocked\)|BLOCKED): (.*?)(?: \| ports|$)', l)
+            if m:
+                for ip, k in re.findall(r'([0-9a-f.:]+) x(\d+)', m.group(2)):
+                    (bl if m.group(1) == 'BLOCKED' else obs)[ip] += int(k)
+        cd['obs'] = obs.most_common(10); cd['blk'] = bl.most_common(10)
+        cd['tail'] = lines[-12:]
+    d['cddos'] = cd
+    return d
+
+
+# ── pages: lists of lines, a line = list of (text, style) ────────────────────
+def L(*segs): return [s if isinstance(s, tuple) else (s, '') for s in segs]
+
+
+def scope_txt(scope, pub):
+    if scope == 'local': return (T('cette machine seulement', 'this machine only'), 'ok')
+    if scope == 'lan': return (T('réseau local seulement', 'local network only'), 'ok')
+    if scope == 'filtered': return (T('toutes les adresses, fermé par firewalld', 'every address, closed by firewalld'), 'ok')
+    if scope == 'public': return (T('Internet', 'Internet'), 'warn')
+    return (T('toutes les adresses : Internet', 'every address: Internet'), 'warn') if pub else \
+           (T('toutes les adresses (machine derrière un routeur)', 'every address (machine behind a router)'), 'dim')
+
+
+def findings(d):
+    f = []
+    if not d['fw_on']:
+        f.append(('bad', T('aucun pare-feu actif : chaque port en écoute est joignable', 'no active firewall: every listening port is reachable')))
+    for proto, port, svc, prog, scope in d['ports']:
+        if port in RISKY and scope in ('all', 'public') and (d['public'] or scope == 'public'):
+            f.append(('bad', T(f'{RISKY[port]} ({proto} {port}, {prog}) écoute sur Internet', f'{RISKY[port]} ({proto} {port}, {prog}) listens on the Internet')))
+    if d['ssh_known'] and d['ssh_pw']:
+        f.append(('warn', T('SSH accepte les mots de passe : les essais ci-dessous visent à les deviner',
+                            'SSH accepts passwords: the attempts below try to guess them')))
+    if d['ssh_root'] == 'yes':
+        f.append(('warn', T('SSH : connexion root directe autorisée (PermitRootLogin yes)', 'SSH: direct root login allowed (PermitRootLogin yes)')))
+    if d['ssh']['n']:
+        f.append(('warn', T(f"{d['ssh']['n']} tentatives de connexion SSH refusées en 24 h, depuis {d['ssh']['sources']} adresses",
+                            f"{d['ssh']['n']} refused SSH login attempts in 24 h, from {d['ssh']['sources']} addresses")))
+    exp = sum(1 for p in d['ports'] if p[4] in ('all', 'public'))
+    if exp: f.append(('dim', T(f'{exp} port(s) ouvert(s) sur toutes les adresses ou sur Internet', f'{exp} port(s) open on every address or on the Internet')))
+    if not d['public']:
+        f.append(('dim', T("pas d'adresse publique : la machine est derrière un routeur (NAT) ; seuls les ports redirigés par le routeur sont joignables d'Internet",
+                           'no public address: the machine is behind a router (NAT); only the ports forwarded by the router are reachable from the Internet')))
+    if not f: f.append(('ok', T('rien à signaler', 'nothing to report')))
+    return f
+
+
+def bars(hours, height=6):
+    top = max(hours) or 1; ch = ' ▁▂▃▄▅▆▇█'; out = []
+    for row in range(height, 0, -1):
+        s = ''
+        for v in hours:
+            lvl = v / top * height - (row - 1)
+            s += (ch[8] if lvl >= 1 else ch[max(0, int(lvl * 8))]) * 2 + ' '
+        out.append(L(('  ' + s, 'bar'), (f' {top}' if row == height else '', 'dim')))
+    lab = ''
+    for i in range(24):
+        hh = time.localtime(time.time() - (23 - i) * 3600).tm_hour
+        lab += (f'{hh:02d} ' if i % 3 == 0 else '   ')
+    out.append(L(('  ' + lab, 'dim')))
+    return out
+
+
+def page_summary(d):
+    o = [L((T('Ce que montre cette machine', 'What this machine shows'), 'title')), []]
+    for st, txt in findings(d): o.append(L(('  ' + {'bad': '✗ ', 'warn': '! ', 'ok': '✓ ', 'dim': '· '}[st], st), txt))
+    o += [[], L((T('Tentatives SSH refusées, par heure (24 h)', 'Refused SSH attempts, per hour (24 h)'), 'title'))]
+    o += bars(d['ssh']['hours']) if d['ssh']['n'] else [L(('  ' + (T('aucune', 'none') if d['ssh']['journal'] else T('journal SSH non disponible', 'SSH journal not available')), 'dim'))]
+    cd = d['cddos']; o += [[], L(('clone-DDOS', 'title'))]
+    if not cd['installed']: o.append(L(('  ' + T('client non installé', 'client not installed'), 'dim')))
+    elif not cd['linked']: o.append(L(('  ! ', 'warn'), T('installé, pas relié à un compte : rien n\'est filtré (page 4)', 'installed, not linked to an account: nothing is filtered (page 4)')))
+    else:
+        o.append(L(('  ✓ ', 'ok'), T(f"relié · mode {cd['mode']}", f"linked · mode {cd['mode']}")))
+        if cd['obs'] or cd['blk']:
+            o.append(L('    ' + T(f"24 h : {sum(n for _, n in cd['obs'])} paquets observés, {sum(n for _, n in cd['blk'])} bloqués",
+                                  f"24 h: {sum(n for _, n in cd['obs'])} packets observed, {sum(n for _, n in cd['blk'])} blocked")))
+    return o
+
+
+def page_protection(d):
+    o = [L((T('Pare-feu en place', 'Firewall in place'), 'title'))]
+    if not d['fw']: o.append(L(('  ✗ ', 'bad'), T('aucun (ni firewalld, ni ufw, ni nftables, ni iptables)', 'none (no firewalld, ufw, nftables or iptables)')))
+    for name, on, det in d['fw']: o.append(L(('  ✓ ' if on else '  · ', 'ok' if on else 'dim'), (f'{name:<10}', 'b'), det))
+    o += [[], L((T('Adresses', 'Addresses'), 'title'))]
+    for ifc, a, pub in d['addrs']: o.append(L(f'  {ifc:<12} {a:<40} ', (T('publique', 'public'), 'ok') if pub else (T('privée', 'private'), 'dim')))
+    o += [[], L((T('Ports en écoute', 'Listening ports'), 'title')),
+          L((f"  {T('Proto', 'Proto'):<6}{T('Port', 'Port'):>6}  {T('Service', 'Service'):<14}{T('Programme', 'Program'):<18}{T('Joignable depuis', 'Reachable from')}", 'dim'))]
+    for proto, port, svc, prog, scope in d['ports']:
+        txt, st = scope_txt(scope, d['public'])
+        if port in RISKY and st == 'warn': st = 'bad'
+        o.append(L(f'  {proto:<6}{port:>6}  {(svc or RISKY.get(port, ""))[:13]:<14}{prog[:17]:<18}', (txt, st)))
+    if d['ssh_known']:
+        o += [[], L(('SSH', 'title')),
+              L('  ' + T('mots de passe : ', 'passwords: '), (T('acceptés', 'accepted'), 'warn') if d['ssh_pw'] else (T('refusés (clés seulement)', 'refused (keys only)'), 'ok')),
+              L('  ' + T('connexion root : ', 'root login: '), (d['ssh_root'], 'warn' if d['ssh_root'] == 'yes' else 'ok'))]
+    return o
+
+
+def page_attempts(d):
+    s = d['ssh']
+    o = [L((T('Tentatives de connexion SSH refusées (24 h)', 'Refused SSH login attempts (24 h)'), 'title'))]
+    if not s['journal']: return o + [L(('  ' + T('journal SSH non disponible', 'SSH journal not available'), 'dim'))]
+    o.append(L('  ' + T(f"{s['n']} tentatives, {s['sources']} adresses sources", f"{s['n']} attempts, {s['sources']} source addresses")))
+    if not s['n']: return o
+    o += [[]] + bars(s['hours']) + [[]]
+    w = max([len(ip) for ip, _ in s['ips']] + [len(T('Adresses les plus actives', 'Most active addresses')) - 5])
+    o.append(L((f"  {T('Adresses les plus actives', 'Most active addresses'):<{w + 9}}{T('Comptes essayés', 'Accounts tried')}", 'dim')))
+    for i in range(max(len(s['ips']), len(s['users']))):
+        a = f"{s['ips'][i][0]:<{w}} {s['ips'][i][1]:>6}" if i < len(s['ips']) else ' ' * (w + 7)
+        u = f"{s['users'][i][0][:20]:<21}{s['users'][i][1]:>6}" if i < len(s['users']) else ''
+        o.append(L(f'  {a}  ', (u, 'dim')))
+    cd = d['cddos']
+    if cd.get('obs') or cd.get('blk'):
+        o += [[], L((T('Adresses de la liste clone-DDOS vues sur ce serveur (24 h)', 'clone-DDOS listed addresses seen on this server (24 h)'), 'title'))]
+        for ip, n in cd['blk']: o.append(L(f'  {ip:<40}{n:>7}  ', (T('bloquée', 'blocked'), 'ok')))
+        for ip, n in cd['obs']: o.append(L(f'  {ip:<40}{n:>7}  ', (T('observée (non bloquée)', 'observed (not blocked)'), 'warn')))
+    return o
+
+
+def page_cddos(d):
+    cd = d['cddos']; o = [L(('clone-DDOS', 'title'))]
+    if not cd['installed']:
+        return o + [L('  ' + T('Le client de protection n\'est pas installé sur cette machine.', 'The protection client is not installed on this machine.'))]
+    o.append(L('  ' + T('client : ', 'client: '), (f"cddos-feed-server {cd['version']}", 'b')))
+    if not cd['linked']:
+        o += [L(('  ! ', 'warn'), T('pas relié à un compte : rien n\'est filtré, rien n\'est envoyé à clone-DDOS', 'not linked to an account: nothing is filtered, nothing is sent to clone-DDOS')), [],
+              L((T('Pour le relier', 'To link it'), 'title')),
+              L('  1. ' + T('https://my.clone-ddos.org/ (compte gratuit) › Équipements › ajouter « Serveur Linux » : copiez sa clé',
+                            'https://my.clone-ddos.org/ (free account) › Devices › add “Linux server”: copy its key')),
+              L('  2. ' + T('ici : ', 'here: '), ('cddos-feed-server link', 'b'), T(' puis collez la clé', ' then paste the key')),
+              L('  3. ' + T('dans l\'espace abonné, vérifiez la machine et « valider »', 'in the subscriber area, check the machine and “validate”'))]
+    else:
+        for l in cd['status']: o.append(L('  ' + l))
+        o += [[], L(('  block / observe / off : ', 'dim'), ('cddos-feed-server block', 'b'), ('  ·  ', 'dim'), ('cddos-feed-server observe', 'b'))]
+    if cd['tail']:
+        o += [[], L((T('Journal (dernières lignes)', 'Log (last lines)'), 'title'))]
+        for l in cd['tail']: o.append(L(('  ' + l, 'dim')))
+    return o
+
+
+PAGES = [('summary', T('Résumé', 'Summary'), page_summary), ('protection', T('Protection', 'Protection'), page_protection),
+         ('attempts', T('Tentatives', 'Attempts'), page_attempts), ('clone-ddos', 'clone-DDOS', page_cddos)]
+
+
+def head(d):
+    return f"clone-DDOS — {d['host']} — {d['os']} — " + T('relevé à ', 'read at ') + time.strftime('%H:%M:%S', time.localtime(d['at']))
+
+
+# ── text output ──────────────────────────────────────────────────────────────
+def text(d, which):
+    ansi = sys.stdout.isatty()
+    col = {'title': '\033[1;36m', 'ok': '\033[32m', 'warn': '\033[33m', 'bad': '\033[31m', 'dim': '\033[2m', 'b': '\033[1m', 'bar': '\033[36m'}
+    print(head(d))
+    for key, name, fn in PAGES:
+        if which not in ('all', key): continue
+        print(f'\n══ {name} ══')
+        for line in fn(d):
+            print(''.join((col.get(st, '') + t + '\033[0m') if ansi and st else t for t, st in line).rstrip())
+
+
+# ── full screen ──────────────────────────────────────────────────────────────
+def ui(scr):
+    import curses
+    curses.curs_set(0); curses.use_default_colors()
+    pairs = {'title': (curses.COLOR_CYAN, curses.A_BOLD), 'ok': (curses.COLOR_GREEN, 0), 'warn': (curses.COLOR_YELLOW, 0),
+             'bad': (curses.COLOR_RED, curses.A_BOLD), 'dim': (-1, curses.A_DIM), 'b': (-1, curses.A_BOLD), 'bar': (curses.COLOR_CYAN, 0)}
+    attr = {}
+    for i, (k, (c, a)) in enumerate(pairs.items(), 1):
+        curses.init_pair(i, c, -1); attr[k] = curses.color_pair(i) | a
+    attr[''] = 0
+
+    def put(y, x, s, a=0):
+        h, w = scr.getmaxyx()
+        if 0 <= y < h and x < w:
+            try: scr.addstr(y, x, s[:max(0, w - x - (1 if y == h - 1 else 0))], a)
+            except curses.error: pass
+
+    def loading():
+        scr.erase(); put(0, 0, 'clone-DDOS — ' + T('lecture de la machine…', 'reading the machine…'), attr['title']); scr.refresh()
+
+    loading(); d = collect(); cur = 0; top = 0
+    while True:
+        h, w = scr.getmaxyx(); scr.erase()
+        put(0, 0, head(d).ljust(w), curses.A_REVERSE)
+        x = 0
+        for i, (_, name, _) in enumerate(PAGES):
+            lab = f' {i + 1} {name} '; put(1, x, lab, curses.A_REVERSE | curses.A_BOLD if i == cur else attr['dim']); x += len(lab) + 1
+        body = PAGES[cur][2](d); vis = h - 4
+        top = max(0, min(top, len(body) - vis))
+        for r, line in enumerate(body[top:top + vis]):
+            x = 0
+            for t, st in line: put(r + 3, x, t, attr.get(st, 0)); x += len(t)
+        more = f' {top + 1}-{min(len(body), top + vis)}/{len(body)} ' if len(body) > vis else ''
+        put(h - 1, 0, (T(' 1-4/Tab page · ↑↓ PgUp PgDn défiler · R relire · Q quitter', ' 1-4/Tab page · ↑↓ PgUp PgDn scroll · R reread · Q quit') + more).ljust(w), curses.A_REVERSE)
+        scr.refresh()
+        k = scr.getch()
+        if k in (ord('q'), ord('Q'), 27): return
+        if k in (ord('r'), ord('R')): loading(); d = collect()
+        elif k == 9 or k == curses.KEY_RIGHT: cur = (cur + 1) % len(PAGES); top = 0
+        elif k == curses.KEY_BTAB or k == curses.KEY_LEFT: cur = (cur - 1) % len(PAGES); top = 0
+        elif ord('1') <= k < ord('1') + len(PAGES): cur = k - ord('1'); top = 0
+        elif k == curses.KEY_DOWN: top += 1
+        elif k == curses.KEY_UP: top -= 1
+        elif k == curses.KEY_NPAGE: top += vis
+        elif k == curses.KEY_PPAGE: top -= vis
+        top = max(0, top)
+
+
+def main():
+    a = sys.argv[1:]
+    if '--version' in a or 'version' in a: print(VERSION); return
+    if os.geteuid() != 0: print(T('à lancer en root (les journaux et le pare-feu ne sont lisibles qu\'en root)', 'run it as root (logs and firewall are readable by root only)')); sys.exit(1)
+    if '--text' in a or not sys.stdout.isatty():
+        rest = [x for x in a if not x.startswith('-')]; text(collect(), rest[0] if rest else 'all'); return
+    for lc in ('', 'C.UTF-8', 'C.utf8', 'en_US.UTF-8'):   # the system language may not be installed (minimal systems)
+        try: locale.setlocale(locale.LC_ALL, lc); break
+        except locale.Error: pass
+    import curses
+    os.environ.setdefault('ESCDELAY', '25')
+    curses.wrapper(ui)
+
+
+if __name__ == '__main__':
+    try: main()
+    except KeyboardInterrupt: pass

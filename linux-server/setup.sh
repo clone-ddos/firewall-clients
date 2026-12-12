@@ -114,7 +114,7 @@ printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du ser
 # Two editions of the client application (12/12/2026): LIGHT = protection + interface in the terminal (curses, over
 # SSH); WEB = the same + a local web page (127.0.0.1, reached through an SSH tunnel). The choice is kept in feed.conf
 # (UI=light|web). The interfaces themselves come with a later version: until then both install the protection only.
-UI_READY=0
+UI_READY=0   # web page not written yet; the light edition (cddos, terminal) exists since 12/12/2026
 [ -n "$UI" ] || UI="$(sed -n 's/^UI=//p' /etc/cddos-feed-server/feed.conf 2>/dev/null | tail -1)"
 case "$UI" in light|web) ;; *) UI=light;; esac
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
@@ -328,15 +328,13 @@ fi
 # always checked first; stopping here changes nothing. Without a terminal (--yes): edition from --ui / feed.conf.
 if [ "$TTY" = 1 ]; then
     if [ "$INST" = 1 ]; then m1="$(T "Mettre à jour" "Update")"; else m1="$(T "Installer" "Install")"; fi
-    soon=""; [ "$UI_READY" = 1 ] || soon=" $D$(T "(interface à venir)" "(interface coming)")$N"
+    soon=""; [ "$UI_READY" = 1 ] || soon=" $D$(T "(page web à venir : version légère en attendant)" "(web page coming: light edition meanwhile)")$N"
     say "  Que voulez-vous faire ?" "  What do you want to do?"
-    say "    ${B}1${N}  $m1 — version légère : interface dans le terminal (SSH)$soon" \
-        "    ${B}1${N}  $m1 — light edition: interface in the terminal (SSH)$soon"
+    say "    ${B}1${N}  $m1 — version légère : interface dans le terminal (SSH), commande cddos" \
+        "    ${B}1${N}  $m1 — light edition: interface in the terminal (SSH), command cddos"
     say "    ${B}2${N}  $m1 — version web : terminal + page web locale (tunnel SSH)$soon" \
         "    ${B}2${N}  $m1 — web edition: terminal + local web page (SSH tunnel)$soon"
     say "    ${B}Q${N}  Quitter : rien n'est modifié" "    ${B}Q${N}  Quit: nothing is changed"
-    [ "$UI_READY" = 1 ] || say "    pour l'instant, les deux installent la protection seule ; l'interface arrivera avec une mise à jour" \
-                               "    for now both install the protection only; the interface will come with an update"
     d=1; [ "$UI" = web ] && d=2
     while :; do
         printf '  ? %s ' "$(T "Votre choix [$d] :" "Your choice [$d]:")"
@@ -388,7 +386,7 @@ else warn "pas encore relié à un compte : installé sans liste, rien n'est fil
 # ── 8. installation ──────────────────────────────────────────────────────────
 if [ "$INST" = 1 ]; then title "8. Mise à jour ${IVER:-?} → $VERSION" "8. Update ${IVER:-?} → $VERSION"; else title "8. Installation" "8. Installation"; fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-for f in cddos-feed-server cddos-feed-server.service cddos-feed-server.timer feed.conf.example install.sh; do
+for f in cddos cddos-feed-server cddos-feed-server.service cddos-feed-server.timer feed.conf.example install.sh; do
     curl -fsSL "$RAW/$f" -o "$TMP/$f" || die "téléchargement impossible : $RAW/$f" "download failed: $RAW/$f"
 done
 ok "logiciel téléchargé" "software downloaded"
@@ -397,7 +395,7 @@ new=1; [ -f /etc/cddos-feed-server/feed.conf ] && new=0
 bash "$TMP/install.sh" ${URL:+--url "$URL"} --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
 # the choices of B (and the device of step 7) are written into the configuration, new or existing; MODE is kept
 cset() { if grep -q "^$1=" "$CONF"; then sed -i "s#^$1=.*#$1=$2#" "$CONF"; else echo "$1=$2" >> "$CONF"; fi; }
-cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"; cset UI "$UI"
+cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"; cset UI "$UI"; cset LANG "$(T fr en)"
 /usr/local/bin/cddos-feed-server >/dev/null 2>&1
 if [ "$new" = 1 ]; then ok "configuration écrite : $CONF" "configuration written: $CONF"
 else ok "configuration mise à jour : $CONF (mode conservé)" "configuration updated: $CONF (mode kept)"; fi
@@ -415,6 +413,7 @@ checks() {
     title "Commandes de contrôle" "Check commands"
     {
         printf '%s\t%s\n' "$(T "Commande" "Command")" "$(T "Ce qu'elle montre" "What it shows")"
+        printf '%s\t%s\n' "cddos" "$(T "l'application : protection, ports, tentatives, clone-DDOS (Q pour quitter)" "the application: protection, ports, attempts, clone-DDOS (Q to quit)")"
         printf '%s\t%s\n' "cddos-feed-server status" "$(T "version, mode, adresses chargées, paquets filtrés par port" "version, mode, addresses loaded, packets filtered per port")"
         printf '%s\t%s\n' "systemctl status cddos-feed-server.timer" "$(T "le relevé automatique (chaque minute) est actif" "the automatic fetch (every minute) is active")"
         printf '%s\t%s\n' "tail -f /var/log/cddos-feed-server.log" "$(T "chargements de liste, ce qui est observé ou bloqué, erreurs" "list loads, what is observed or blocked, errors")"
@@ -426,6 +425,7 @@ checks() {
     say "  Et dans l'espace abonné : ligne de l'équipement, « dernier relevé » et « état remonté »." \
         "  And in the subscriber area: the device row, “last fetch” and “reported status”."
 }
+say "  ${B}cddos${N} : $(T "voir ce qui se passe sur ce serveur (pare-feu, ports, tentatives, clone-DDOS) — rien n'est modifié, rien n'est envoyé" "see what is happening on this server (firewall, ports, attempts, clone-DDOS) — nothing is changed, nothing is sent")"
 if [ -n "$k" ] && [ "$k" = "$IKEY" ]; then
     title "Terminé" "Done"
     ok "mise à jour faite, même équipement : rien à valider dans l'espace abonné" "update done, same device: nothing to validate in the subscriber area"

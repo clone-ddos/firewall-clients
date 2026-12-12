@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do case "$1" in
 if [ "$UNINSTALL" = 1 ]; then
     systemctl disable --now cddos-feed-server.timer 2>/dev/null || true
     /usr/local/bin/cddos-feed-server stop 2>/dev/null || true
-    rm -f /etc/systemd/system/cddos-feed-server.service /etc/systemd/system/cddos-feed-server.timer /usr/local/bin/cddos-feed-server
+    rm -f /etc/systemd/system/cddos-feed-server.service /etc/systemd/system/cddos-feed-server.timer /usr/local/bin/cddos-feed-server /usr/local/bin/cddos
     systemctl daemon-reload; rm -rf /var/lib/cddos-feed-server
     echo "uninstalled (configuration kept in /etc/cddos-feed-server — remove it by hand if you want)"; exit 0
 fi
@@ -26,6 +26,7 @@ for c in nft python3 systemctl journalctl; do command -v $c >/dev/null || { echo
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' || { echo "python 3.6+ required"; exit 1; }
 
 install -m 755 "$SRC/cddos-feed-server" /usr/local/bin/cddos-feed-server
+[ -f "$SRC/cddos" ] && install -m 755 "$SRC/cddos" /usr/local/bin/cddos   # the application (light edition, terminal)
 install -d -m 700 /etc/cddos-feed-server
 umask 077
 if [ ! -f /etc/cddos-feed-server/feed.conf ]; then

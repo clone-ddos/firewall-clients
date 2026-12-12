@@ -12,6 +12,12 @@ Each `setup.sh` downloads the files of its own tag, so the script and the softwa
 - `cddos-feed-server`: runs without `FEED_URL` (not linked: no table, logged once a day, `status` says so);
   new command `cddos-feed-server link` (device key typed on the terminal, checked, then written).
 - `install.sh`: `--url` optional.
+- New **`cddos`** (light edition, terminal over SSH): full-screen read-only view of the server — summary of what to
+  check (no firewall, risky services on the Internet, SSH passwords / root login, refused SSH attempts), firewall in
+  place (firewalld with open ports resolved, ufw, nftables, iptables, fail2ban), listening ports and where they are
+  reachable from (closed by firewalld or not), refused SSH attempts per hour over 24 h with top addresses and
+  accounts, the clone-DDOS client (link, mode, listed addresses seen, log). Changes nothing, sends nothing, no network
+  request. `cddos --text` prints it. Installed by setup.sh (menu choice 1; choice 2 installs it too until the web page).
 
 ## 0.5.0 — 2026-12-12
 
