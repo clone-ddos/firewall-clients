@@ -26,13 +26,14 @@
 import hashlib, ipaddress, json, os, re, socket, subprocess, sys, time, urllib.error, urllib.request
 from collections import Counter
 
-VERSION = '0.3.1'
+VERSION = '0.4.0'   # same number for the whole repository (file VERSION, tag v0.4.0)
 CONF = '/etc/cddos-feed-server/feed.conf'
 STATE = '/var/lib/cddos-feed-server'
 LOG = '/var/log/cddos-feed-server.log'
 NFT = '/usr/sbin/nft' if os.path.exists('/usr/sbin/nft') else 'nft'
 T = 'inet cddos_feed'
 UA = 'cddos-feed-server/' + VERSION
+SETUP = 'curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-server/setup.sh | bash'
 PRIVATE = [ipaddress.ip_network(n) for n in ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
                                              '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/3')]
 
@@ -169,8 +170,22 @@ def report(url, sha1, entries, hits, mode):
             'rejected_packets': sum(n for (_, _, md), n in hits.items() if md == 'BLK')}
     req = urllib.request.Request(url[:-len('/blocklist.txt')] + '/report', data=json.dumps(body).encode(), method='POST',
                                  headers={'Content-Type': 'application/json', 'User-Agent': UA})
-    try: urllib.request.urlopen(req, timeout=20).read()
-    except Exception as e: log(f'status report not sent: {e}')
+    try: resp = urllib.request.urlopen(req, timeout=20).read()
+    except Exception as e: log(f'status report not sent: {e}'); return
+    # The answer tells the latest published version (docs/PROTOCOL.md § 3). Nothing is updated automatically: the update
+    # is announced once a day in the log and in `status`; to update, run setup.sh again (configuration kept).
+    try: latest = str(json.loads(resp).get('latest', {}).get('cddos-feed-server', ''))
+    except Exception: latest = ''
+    if re.fullmatch(r'\d+\.\d+\.\d+', latest):
+        f = os.path.join(STATE, 'latest')
+        old = open(f).read() if os.path.exists(f) else ''
+        if latest != old or time.time() - os.path.getmtime(f) > 86400:
+            with open(f, 'w') as fh: fh.write(latest)
+            if newer(latest, VERSION): log(f'update available: {VERSION} -> {latest} (run setup.sh again: ' + SETUP + ')')
+
+
+def newer(a, b):
+    return tuple(map(int, a.split('.'))) > tuple(map(int, b.split('.')))
 
 
 def stop():
@@ -181,6 +196,8 @@ def stop():
 
 
 def status():
+    f = os.path.join(STATE, 'latest'); latest = open(f).read().strip() if os.path.exists(f) else ''
+    print(f'cddos-feed-server {VERSION}' + (f' · update available: {latest} ({SETUP})' if latest and newer(latest, VERSION) else ' · up to date' if latest else ''))
     out = nft('list', 'table', *T.split()).stdout
     if not out: print('not running (no table inet cddos_feed)'); return
     mode = 'block' if 'CDDOS_FEED_BLK' in out else 'observe'
@@ -190,6 +207,7 @@ def status():
 
 
 def main():
+    if '--version' in sys.argv[1:] or 'version' in sys.argv[1:]: print(VERSION); return
     if os.geteuid() != 0: print('run as root'); sys.exit(1)
     if 'stop' in sys.argv[1:]: stop(); return
     for m in ('block', 'observe', 'off'):

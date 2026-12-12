@@ -14,7 +14,7 @@ bash, ipset, iptables, curl, systemd/journalctl, sha1sum, awk — tested on Cent
 As root on the router:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-router/setup.sh | bash
 ```
 
 The script runs every check first. Only when they are all green does it ask for the **device key** (subscriber area ›

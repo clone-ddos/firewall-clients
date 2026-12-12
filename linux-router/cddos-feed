@@ -11,13 +11,14 @@
 #  Exchanges with clone-DDOS are described in docs/PROTOCOL.md.
 # =============================================================================
 set -u
-VERSION="0.1.1"
+VERSION="0.4.0"   # same number for the whole repository (file VERSION, tag v0.4.0)
 CONF=/etc/cddos-feed/feed.conf
 STATE=/var/lib/cddos-feed
 SET=cddos_feed
 CHAIN=CDDOS_FEED
 LOGPFX="CDDOS_FEED_BLOCK "
 
+case "${1:-}" in version|--version) echo "$VERSION"; exit 0;; esac
 [ -r "$CONF" ] || { echo "cddos-feed: $CONF missing" >&2; exit 1; }
 # shellcheck disable=SC1090
 . "$CONF"
@@ -100,13 +101,26 @@ report() {
     packets=$(iptables -L "$CHAIN" -v -x -n 2>/dev/null | awk '/REJECT/{s+=$1} END{print s+0}')
     body=$(printf '{"client":"cddos-feed/%s","host":"%s","list_sha1":"%s","entries":%s,"loaded_at":"%s","rejected_packets":%s,"blocks":[%s]}' \
         "$VERSION" "$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9.-' | cut -c1-63)" "$(cat "$STATE/list.sha1" 2>/dev/null)" "${entries:-0}" "$(cat "$STATE/loaded_at" 2>/dev/null)" "${packets:-0}" "$blocks")
-    code=$(curl -sS --max-time 20 -A "cddos-feed/$VERSION" -o /dev/null -w '%{http_code}' \
+    code=$(curl -sS --max-time 20 -A "cddos-feed/$VERSION" -o "$STATE/report.resp" -w '%{http_code}' \
                 -H 'Content-Type: application/json' --data-binary "$body" "$REPORT_URL") || code=000
-    if [ "$code" = 200 ]; then echo "$now" > "$STATE/report.since"; else log "report not accepted (HTTP $code), will retry"; fi
+    if [ "$code" = 200 ]; then echo "$now" > "$STATE/report.since"; else log "report not accepted (HTTP $code), will retry"; return; fi
+    # latest published version, from the answer (docs/PROTOCOL.md § 3): announced once a day, never installed automatically
+    local latest old
+    latest=$(grep -oE '"cddos-feed":"[0-9]+\.[0-9]+\.[0-9]+"' "$STATE/report.resp" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+    [ -n "$latest" ] || return 0
+    old=$(cat "$STATE/latest" 2>/dev/null)
+    if [ "$latest" != "$old" ] || [ -n "$(find "$STATE/latest" -mmin +1440 2>/dev/null)" ]; then
+        echo "$latest" > "$STATE/latest"
+        newer "$latest" "$VERSION" && log "update available: $VERSION -> $latest (run setup.sh again: $SETUP)"
+    fi
+    return 0
 }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+SETUP="curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-router/setup.sh | bash"
 
 status() {
-    echo "cddos-feed $VERSION · WAN=$WAN_IF"
+    local l; l=$(cat "$STATE/latest" 2>/dev/null)
+    echo "cddos-feed $VERSION · WAN=$WAN_IF$( [ -n "$l" ] && { newer "$l" "$VERSION" && echo " · update available: $l ($SETUP)" || echo " · up to date"; } )"
     echo "hooked:      $(hooked && echo yes || echo NO)"
     echo "entries:     $(ipset list "$SET" -terse 2>/dev/null | awk -F': ' '/Number of entries/{print $2}')"
     echo "loaded at:   $(cat "$STATE/loaded_at" 2>/dev/null || echo never)"
@@ -115,6 +129,7 @@ status() {
 }
 
 case "${1:-}" in
+    version|--version) echo "$VERSION";;
     start) start;; stop) stop;; update) update;; report) report;; status) status;;
     *) echo "usage: cddos-feed {start|stop|update|status}"; exit 2;;
 esac

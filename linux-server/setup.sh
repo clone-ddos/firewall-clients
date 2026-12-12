@@ -4,7 +4,7 @@
 #  https://github.com/clone-ddos/firewall-clients · MIT
 #
 #  As root:
-#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash
+#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-server/setup.sh | bash
 #
 #  A. Inventory (reads only, changes nothing)
 #     1. system          distribution, kernel, systemd, package manager, required tools
@@ -25,16 +25,23 @@
 # =============================================================================
 {   # whole script in one block: a truncated download (curl | bash) is never run half-way
 set -uo pipefail
-RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server"
-URL=""; KEY=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
+VERSION="0.4.0"   # same number for the whole repository (file VERSION, tag v0.4.0)
+# Files are taken from the tag of THIS version (never from a moving branch): script and software always match.
+# --ref main : take them from the work-in-progress branch instead (tests).
+REF="v$VERSION"
+RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/$REF/linux-server"
+URL=""; KEY=""; REF_ARG=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; shift;;
+    --ref) REF_ARG="$2"; shift 2;;
+    --version) echo "0.4.0"; exit 0;;
     --yes|-y) YES=1; shift;;
     --tcp) TCP="$2"; FORCE_TCP=1; shift 2;;
     --udp) UDP="$2"; FORCE_UDP=1; shift 2;;
     --key) KEY="$2"; shift 2;;
     https://*|[0-9a-f]*) KEY="$1"; shift;;   # older commands: key or URL as argument
     *) echo "usage: setup.sh [--dry-run] [--yes] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
+[ -n "$REF_ARG" ] && { REF="$REF_ARG"; RAW="${RAW%/*}"; RAW="${RAW%/*}/$REF/linux-server"; }
 
 # ── output helpers ───────────────────────────────────────────────────────────
 case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
@@ -86,7 +93,7 @@ PRIV='^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[0
 scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else printf '%s' "$G$(T "publique" "public")$N"; fi; }
 
 [ -t 1 ] && printf '\033[H\033[2J\033[3J'   # clear the screen (and scrollback) on a terminal only
-printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup")" "$N"
+printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup") v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")" "$N"
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 
@@ -95,6 +102,33 @@ part "A. État des lieux (lecture seule, rien n'est modifié)" "A. Inventory (re
 # =============================================================================
 
 # ── 1. system ────────────────────────────────────────────────────────────────
+title "0. clone-DDOS sur cette machine" "0. clone-DDOS on this machine"
+# Already installed? Then running the script again is an UPDATE: software replaced, configuration and device kept
+# (each value shown in B can still be changed).
+CONF=/etc/cddos-feed-server/feed.conf; INST=0; IVER=""; IKEY=""
+cget() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -1; }
+if [ -f "$CONF" ] || [ -x /usr/local/bin/cddos-feed-server ]; then
+    INST=1
+    IVER="$(sed -n "s/^VERSION = '\([0-9.]*\)'.*/\1/p" /usr/local/bin/cddos-feed-server 2>/dev/null)"
+    IKEY="$(cget FEED_URL | grep -oE '[a-f0-9]{40}')"
+    if [ -z "$IVER" ]; then vst="$R$(T "absent" "missing")$N"
+    elif [ "$IVER" = "$VERSION" ]; then vst="$G$(T "à jour" "up to date")$N"
+    else vst="$Y$(T "mise à jour : $IVER → $VERSION" "update: $IVER → $VERSION")$N"; fi
+    {
+        printf '%s\t%s\t%s\n' "$(T "Élément" "Item")" "$(T "État" "Status")" "$(T "Détail" "Detail")"
+        printf '%s\t%s\t%s\n' "$(T "Logiciel" "Software")" "$vst" "cddos-feed-server ${IVER:-?}"
+        printf '%s\t%s\t%s\n' "Service" "$(systemctl is-active -q cddos-feed-server.timer 2>/dev/null && echo "$G$(T "actif" "active")$N" || echo "$R$(T "arrêté" "stopped")$N")" "cddos-feed-server.timer"
+        printf '%s\t%s\t%s\n' "Mode" "$(cget MODE)" "$(T "observe = note sans bloquer · block = bloque · off = arrêté" "observe = logs without blocking · block = blocks · off = stopped")"
+        printf '%s\t%s\t%s\n' "$(T "Équipement" "Device")" "${IKEY:+…${IKEY: -6}}" "$(T "clé de l'équipement (fin)" "device key (end)")"
+        printf '%s\t%s\t%s\n' "$(T "Ports protégés" "Protected ports")" "" "TCP $(cget PORTS_TCP) · UDP $(cget PORTS_UDP)"
+        al="$(cget ALLOW)"; printf '%s\t%s\t%s\n' "$(T "Liste blanche" "Allowlist")" "$(echo "$al" | tr ',' '\n' | grep -c .) $(T "adresse(s)" "address(es)")" "$al"
+    } | tbl
+    warn "déjà installé : relancer le script fait une MISE À JOUR (logiciel remplacé, configuration et équipement conservés)" \
+         "already installed: running the script again is an UPDATE (software replaced, configuration and device kept)"
+else
+    ok "pas encore installé : installation complète" "not installed yet: full installation"
+fi
+
 title "1. Système" "1. System"
 . /etc/os-release 2>/dev/null || true
 PM=""; for p in dnf yum apt-get zypper; do command -v $p >/dev/null && { PM=$p; break; }; done
@@ -184,9 +218,6 @@ act_="$G$(T "actif" "active")$N"; ina_="$Y$(T "inactif" "inactive")$N"; abs_="$D
     if systemctl is-active -q fail2ban 2>/dev/null; then
         printf '%s\t%s\t%s\n' "fail2ban" "$act_" "$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p')"
     else printf '%s\t%s\t%s\n' "fail2ban" "$( command -v fail2ban-client >/dev/null && echo "$ina_" || echo "$abs_")" ""; fi
-    if [ -f /etc/cddos-feed-server/feed.conf ]; then
-        printf '%s\t%s\t%s\n' "clone-DDOS" "$Y$(T "déjà installé" "already installed")$N" "$(sed -n 's/^MODE=//p' /etc/cddos-feed-server/feed.conf) — $(T "configuration conservée" "configuration kept")"
-    fi
 } | tbl
 ok "rien de tout cela n'est modifié : clone-DDOS ajoute sa propre table (inet cddos_feed)" "none of this is changed: clone-DDOS adds its own table (inet cddos_feed)"
 
@@ -243,6 +274,13 @@ part "B. Choix" "B. Choices"
 [ "$FORCE_UDP" = 1 ] || UDP="$(echo "$SCAN" | awk '$1=="UDP" && $4=="pub" {print $2}' | sort -n -u | paste -sd, -)"
 [ -n "$TCP" ] || TCP=22
 [ -n "$UDP" ] || UDP=none
+if [ "$INST" = 1 ]; then   # update: start from the current configuration, detected ports shown for comparison
+    say "  ports détectés sur la machine : TCP $TCP · UDP $UDP" "  ports detected on the machine: TCP $TCP · UDP $UDP"
+    [ "$FORCE_TCP" = 1 ] || { c="$(cget PORTS_TCP)"; TCP="${c:-$TCP}"; }
+    [ "$FORCE_UDP" = 1 ] || { c="$(cget PORTS_UDP)"; UDP="${c:-$UDP}"; }
+    c="$(cget ALLOW)"; ALLOW="${c:-$ALLOW}"
+    say "  valeurs proposées ci-dessous : celles de la configuration actuelle" "  values offered below: those of the current configuration"
+fi
 lan="$(echo "$SCAN" | awk '$4=="lan" {printf "%s%s/%s (%s)", (n++?", ":""), $2, $1, $3}')"
 say "  Ports protégés (les nouvelles connexions venant d'adresses listées y seront filtrées) :" \
     "  Protected ports (new connections from listed addresses will be filtered on them):"
@@ -286,6 +324,9 @@ title "7. Inscription de l'équipement" "7. Device enrolment"
 ask "Toutes les vérifications sont faites. Passer à l'inscription et à l'installation ?" "Every check is done. Go on with enrolment and installation?" \
     || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
 k="$KEY"
+if [ -z "$k" ] && [ -n "$IKEY" ]; then
+    ask "Garder l'équipement actuel (clé …${IKEY: -6}) ?" "Keep the current device (key …${IKEY: -6})?" && k="$IKEY"
+fi
 for try in 1 2 3 4; do
     [ "$try" = 4 ] && die "trop d'essais" "too many attempts"
     if [ -z "$k" ]; then
@@ -305,7 +346,7 @@ for try in 1 2 3 4; do
 done
 
 # ── 8. installation ──────────────────────────────────────────────────────────
-title "8. Installation" "8. Installation"
+if [ "$INST" = 1 ]; then title "8. Mise à jour ${IVER:-?} → $VERSION" "8. Update ${IVER:-?} → $VERSION"; else title "8. Installation" "8. Installation"; fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 for f in cddos-feed-server cddos-feed-server.service cddos-feed-server.timer feed.conf.example install.sh; do
     curl -fsSL "$RAW/$f" -o "$TMP/$f" || die "téléchargement impossible : $RAW/$f" "download failed: $RAW/$f"
@@ -314,16 +355,41 @@ ok "logiciel téléchargé" "software downloaded"
 chmod 755 "$TMP/install.sh" "$TMP/cddos-feed-server"
 new=1; [ -f /etc/cddos-feed-server/feed.conf ] && new=0
 bash "$TMP/install.sh" --url "$URL" --tcp "$TCP" --udp "$UDP" >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; die "l'installation a échoué" "installation failed"; }
-if [ "$new" = 1 ]; then
-    [ -n "$ALLOW" ] && sed -i "s#^ALLOW=.*#ALLOW=$ALLOW#" /etc/cddos-feed-server/feed.conf
-    /usr/local/bin/cddos-feed-server >/dev/null 2>&1
-    ok "configuration écrite : /etc/cddos-feed-server/feed.conf" "configuration written: /etc/cddos-feed-server/feed.conf"
-else
-    say "  configuration existante conservée (/etc/cddos-feed-server/feed.conf)" "  existing configuration kept (/etc/cddos-feed-server/feed.conf)"
-fi
-ok "service démarré (relevé chaque minute), mode OBSERVATION : rien n'est bloqué" "service started (fetch every minute), OBSERVATION mode: nothing is blocked"
+# the choices of B (and the device of step 7) are written into the configuration, new or existing; MODE is kept
+cset() { if grep -q "^$1=" "$CONF"; then sed -i "s#^$1=.*#$1=$2#" "$CONF"; else echo "$1=$2" >> "$CONF"; fi; }
+cset FEED_URL "$URL"; cset PORTS_TCP "$TCP"; cset PORTS_UDP "$UDP"; cset ALLOW "$ALLOW"
+/usr/local/bin/cddos-feed-server >/dev/null 2>&1
+if [ "$new" = 1 ]; then ok "configuration écrite : $CONF" "configuration written: $CONF"
+else ok "configuration mise à jour : $CONF (mode conservé)" "configuration updated: $CONF (mode kept)"; fi
+MODE_NOW="$(cget MODE)"
+case "$MODE_NOW" in
+    block) ok "service actif (relevé chaque minute), mode BLOCAGE" "service active (fetch every minute), BLOCK mode";;
+    off)   warn "mode OFF : le service ne filtre rien (cddos-feed-server observe pour reprendre)" "OFF mode: the service filters nothing (cddos-feed-server observe to resume)";;
+    *)     ok "service actif (relevé chaque minute), mode OBSERVATION : rien n'est bloqué" "service active (fetch every minute), OBSERVATION mode: nothing is blocked";;
+esac
 /usr/local/bin/cddos-feed-server status | sed 's/^/    /'
 
+# commands to check the installation (shown at the end, install or update)
+checks() {
+    title "Commandes de contrôle" "Check commands"
+    {
+        printf '%s\t%s\n' "$(T "Commande" "Command")" "$(T "Ce qu'elle montre" "What it shows")"
+        printf '%s\t%s\n' "cddos-feed-server status" "$(T "version, mode, adresses chargées, paquets filtrés par port" "version, mode, addresses loaded, packets filtered per port")"
+        printf '%s\t%s\n' "systemctl status cddos-feed-server.timer" "$(T "le relevé automatique (chaque minute) est actif" "the automatic fetch (every minute) is active")"
+        printf '%s\t%s\n' "tail -f /var/log/cddos-feed-server.log" "$(T "chargements de liste, ce qui est observé ou bloqué, erreurs" "list loads, what is observed or blocked, errors")"
+        printf '%s\t%s\n' "journalctl -u cddos-feed-server -n 20" "$(T "les derniers passages du service" "the last runs of the service")"
+        printf '%s\t%s\n' "nft list table inet cddos_feed" "$(T "les règles et compteurs réellement en place" "the rules and counters actually in place")"
+        printf '%s\t%s\n' "cat /etc/cddos-feed-server/feed.conf" "$(T "la configuration (mode, ports, liste blanche)" "the configuration (mode, ports, allowlist)")"
+        printf '%s\t%s\n' "cddos-feed-server --version" "$(T "la version installée" "the installed version")"
+    } | tbl
+    say "  Et dans l'espace abonné : ligne de l'équipement, « dernier relevé » et « état remonté »." \
+        "  And in the subscriber area: the device row, “last fetch” and “reported status”."
+}
+if [ "$INST" = 1 ] && [ "$k" = "$IKEY" ]; then
+    title "Terminé" "Done"
+    ok "mise à jour faite, même équipement : rien à valider dans l'espace abonné" "update done, same device: nothing to validate in the subscriber area"
+    checks; exit 0
+fi
 title "Ensuite" "Next"
 say "  1. d'ici une minute, cet équipement apparaît dans votre espace abonné, sans liste" "  1. within a minute this device shows in your subscriber area, without a list"
 say "  2. vérifiez que c'est bien cette machine ($(hostname), ${PUBIP:-?}), puis cliquez sur « valider » : la liste est chargée au relevé suivant" \
@@ -331,5 +397,6 @@ say "  2. vérifiez que c'est bien cette machine ($(hostname), ${PUBIP:-?}), pui
 say "  3. ce qui aurait été bloqué : tail -f /var/log/cddos-feed-server.log" "  3. what would have been blocked: tail -f /var/log/cddos-feed-server.log"
 say "  4. après un jour ou deux, pour bloquer : cddos-feed-server block" "  4. after a day or two, to block: cddos-feed-server block"
 say "     revenir en arrière : cddos-feed-server observe  ·  tout arrêter : cddos-feed-server off" "     go back: cddos-feed-server observe  ·  stop everything: cddos-feed-server off"
+checks
 exit 0
 }

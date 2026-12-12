@@ -4,8 +4,7 @@
 #  https://github.com/clone-ddos/firewall-clients · MIT
 #
 #  As root, paste the command shown in your clone-DDOS subscriber area:
-#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router/setup.sh \
-#      | bash -s -- 'https://feeds.clone-ddos.org/v1/<key>/blocklist.txt'
+#    curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-router/setup.sh | bash
 #
 #  The script:
 #    1. checks the system (systemd, ipset, iptables, curl) and asks before installing what is missing;
@@ -18,15 +17,22 @@
 # =============================================================================
 {   # whole script in one block: a truncated download (curl | bash) is never run half-way
 set -uo pipefail
-RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-router"
-URL=""; KEY=""; DRY=0; YES=0; WAN=""
+VERSION="0.4.0"   # same number for the whole repository (file VERSION, tag v0.4.0)
+# Files are taken from the tag of THIS version (never from a moving branch): script and software always match.
+# --ref main : take them from the work-in-progress branch instead (tests).
+REF="v$VERSION"
+RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/$REF/linux-router"
+URL=""; KEY=""; REF_ARG=""; DRY=0; YES=0; WAN=""
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; shift;;
+    --ref) REF_ARG="$2"; shift 2;;
+    --version) echo "0.4.0"; exit 0;;
     --yes|-y) YES=1; shift;;
     --wan) WAN="$2"; shift 2;;
     --key) KEY="$2"; shift 2;;
     https://*|[0-9a-f]*) KEY="$1"; shift;;   # older commands: key or URL as argument
     *) echo "usage: setup.sh [--dry-run] [--yes] [--key <device key>] [--wan IFACE]"; exit 2;; esac; done
+[ -n "$REF_ARG" ] && { REF="$REF_ARG"; RAW="${RAW%/*}"; RAW="${RAW%/*}/$REF/linux-router"; }
 
 case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
 say()  { if [ "$FR" = 1 ]; then echo "$1"; else echo "$2"; fi; }
@@ -46,7 +52,7 @@ edit() {
     echo "${r:-$3}" | tr -d ' '
 }
 
-say "clone-DDOS — installation de la protection du routeur" "clone-DDOS — router protection setup"
+say "clone-DDOS — installation de la protection du routeur v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")" "clone-DDOS — router protection setup v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")"
 [ "$DRY" = 1 ] && say "(simulation : rien ne sera modifié)" "(dry run: nothing will be changed)"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 

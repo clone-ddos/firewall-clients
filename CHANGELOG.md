@@ -1,0 +1,23 @@
+# Changelog
+
+One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). The `stable` branch always points
+to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
+Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
+
+## 0.4.0 — 2026-12-12
+
+- `linux-server/setup.sh`, one command, no key in it: **A. inventory** (system, network interfaces and addresses,
+  public or behind a router, firewall in place, listening ports with program and reachability, your SSH address),
+  **B. choices** (ports, allowlist — editable), **C. actions** each asked first (missing packages, enrolment with the
+  device key typed on the terminal and checked, installation in observation mode without a list). Colours, `Q` to
+  quit at any question, check commands at the end. Re-running it on an installed machine is an **update**
+  (configuration and device kept).
+- `linux-router/setup.sh`: same principle (checks, key asked after them, internet interface detected).
+- Both clients send their host name in the status report (shown to the subscriber to validate a new device) and
+  read the latest published version in the answer: `update available` once a day in the log and in `status`.
+  Nothing is ever updated automatically.
+- `cddos-feed-server --version`, `cddos-feed version`; `cddos-feed-server block | observe | off`.
+
+## 0.3.x and earlier
+
+First published clients (linux-router: iptables/ipset; linux-server: nftables, observe / block modes).

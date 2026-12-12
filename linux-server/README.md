@@ -22,7 +22,7 @@ nftables (`nft`), Python 3.6+, systemd with journald. Tested on AlmaLinux / Cent
 As root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/main/linux-server/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/clone-ddos/firewall-clients/stable/linux-server/setup.sh | bash
 ```
 
 The script works in three parts. **A. Inventory** (reads only): system and required tools, network interfaces and
