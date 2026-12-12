@@ -312,16 +312,72 @@ if [ "$INST" = 1 ]; then   # update: start from the current configuration, detec
     say "  valeurs proposées ci-dessous : celles de la configuration actuelle" "  values offered below: those of the current configuration"
 fi
 lan="$(echo "$SCAN" | awk '$4=="lan" {printf "%s%s/%s (%s)", (n++?", ":""), $2, $1, $3}')"
-say "  Ports protégés (les nouvelles connexions venant d'adresses listées y seront filtrées) :" \
-    "  Protected ports (new connections from listed addresses will be filtered on them):"
-TCP="$(edit "TCP" "TCP" "$TCP")" || quit
-UDP="$(edit "UDP (none = aucun)" "UDP (none = no UDP)" "$UDP")" || quit
-[ "$TTY" = 1 ] || { say "    TCP : $TCP · UDP : $UDP" "    TCP: $TCP · UDP: $UDP"; }
-[ -n "$lan" ] && say "    non protégés (réseau local seulement) : $lan" "    not protected (local network only): $lan"
-say "  Adresses jamais filtrées (en plus des réseaux privés), séparées par des virgules :" \
-    "  Addresses never filtered (in addition to private ranges), comma-separated:"
-ALLOW="$(edit "liste blanche" "allowlist" "${ALLOW:-}")" || quit
-[ "$TTY" = 1 ] || say "    liste blanche : ${ALLOW:-—}" "    allowlist: ${ALLOW:-—}"
+
+# pick "question FR" "question EN" value kind -> PICK (asked again until valid; Enter = keep, Q = quit, - = empty)
+#   kind: tcp (ports) · udp (ports or none) · allow (addresses / networks, may be empty)
+valid() {
+    local v="$1" x
+    case "$2" in
+        udp) [ "$v" = none ] && return 0;&
+        tcp) [[ "$v" =~ ^[0-9]+(,[0-9]+)*$ ]] || return 1
+             for x in ${v//,/ }; do [ "$x" -ge 1 ] && [ "$x" -le 65535 ] || return 1; done;;
+        allow) [ -z "$v" ] && return 0
+             for x in ${v//,/ }; do [[ "$x" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$|^[0-9a-fA-F:]+:[0-9a-fA-F:]*(/[0-9]{1,3})?$ ]] || return 1; done;;
+    esac
+}
+pick() {
+    PICK="$3"
+    [ "$TTY" = 1 ] || return 0
+    local r shown="$3"
+    [ "$4" = udp ] && [ "$3" = none ] && shown="$(T "aucun" "none")"
+    [ "$4" = allow ] && [ -z "$3" ] && shown="$(T "vide" "empty")"
+    while :; do
+        printf '  ? %s [%s] ' "$(T "$1" "$2")" "$shown"
+        read -r r </dev/tty || r=""
+        isq "$r" && quit
+        r="$(echo "$r" | tr -d ' ')"
+        [ -z "$r" ] && r="$3"
+        [ "$4" = udp ] && case "$r" in aucun|none|non|no|0) r=none;; esac
+        [ "$4" = allow ] && [ "$r" = - ] && r=""
+        if valid "$r" "$4"; then PICK="$r"; return 0; fi
+        case "$4" in
+            tcp)   say "    ${R}✗ attendu : des numéros de port séparés par des virgules, ex. 22,80,443$N" "    ${R}✗ expected: port numbers separated by commas, e.g. 22,80,443$N";;
+            udp)   say "    ${R}✗ attendu : des numéros de port (ex. 53) ou « aucun »$N" "    ${R}✗ expected: port numbers (e.g. 53) or “none”$N";;
+            allow) say "    ${R}✗ attendu : des adresses ou réseaux séparés par des virgules, ex. 203.0.113.7,198.51.100.0/24$N" "    ${R}✗ expected: addresses or networks separated by commas, e.g. 203.0.113.7,198.51.100.0/24$N";;
+        esac
+    done
+}
+[ "$TTY" = 1 ] && say "  Pour chaque question : ${B}Entrée${N} garde la valeur entre crochets, ou tapez une autre valeur ; ${B}Q${N} quitte." \
+                      "  For each question: ${B}Enter${N} keeps the value in brackets, or type another value; ${B}Q${N} quits."
+
+title "Ports à protéger" "Ports to protect"
+say "  Sur ces ports, une connexion venant d'une adresse de la liste clone-DDOS est notée (mode observation)" \
+    "  On these ports, a connection coming from an address of the clone-DDOS list is logged (observation mode)"
+say "  puis refusée (mode blocage). Les autres ports et le trafic sortant ne sont jamais touchés." \
+    "  then refused (block mode). Other ports and outgoing traffic are never touched."
+if [ "$INST" = 1 ]; then say "  Proposé : la configuration actuelle." "  Offered: the current configuration."
+else say "  Proposé : les ports de vos services joignables depuis Internet (tableau 4)." "  Offered: the ports of your services reachable from the internet (table 4)."; fi
+pick "Ports TCP (ex. 22,80,443)" "TCP ports (e.g. 22,80,443)" "$TCP" tcp; TCP="$PICK"
+pick "Ports UDP (ex. 53, ou « aucun »)" "UDP ports (e.g. 53, or “none”)" "$UDP" udp; UDP="$PICK"
+[ -n "$lan" ] && say "  Non proposés, car seulement sur le réseau local : $lan" "  Not offered, as local network only: $lan"
+
+title "Adresses jamais filtrées (liste blanche)" "Addresses never filtered (allowlist)"
+say "  Ces adresses ne sont jamais bloquées, même si elles figurent dans la liste. Mettez-y les vôtres (bureau," \
+    "  These addresses are never blocked, even if they are on the list. Put yours there (office, home,"
+say "  domicile, autre serveur) pour ne jamais vous fermer l'accès. Les réseaux privés (10.x, 192.168.x…) le sont toujours." \
+    "  other server) so that you never lock yourself out. Private ranges (10.x, 192.168.x…) always are."
+[ -n "$ALLOW" ] && { if [ "$INST" = 1 ]; then say "  Proposé : la configuration actuelle." "  Offered: the current configuration."
+                     else say "  Proposé : l'adresse depuis laquelle vous êtes connecté (tableau 5)." "  Offered: the address you are connected from (table 5)."; fi; }
+pick "Liste blanche (adresses ou réseaux séparés par des virgules, « - » pour vider)" "Allowlist (addresses or networks, comma-separated, “-” to empty)" "${ALLOW:-}" allow; ALLOW="$PICK"
+
+title "Récapitulatif" "Summary"
+{
+    printf '%s\t%s\n' "$(T "Choix" "Choice")" "$(T "Valeur" "Value")"
+    printf '%s\t%s\n' "$(T "Ports TCP protégés" "Protected TCP ports")" "$TCP"
+    printf '%s\t%s\n' "$(T "Ports UDP protégés" "Protected UDP ports")" "$([ "$UDP" = none ] && T "aucun" "none" || echo "$UDP")"
+    printf '%s\t%s\n' "$(T "Liste blanche" "Allowlist")" "${ALLOW:-$(T "vide" "empty")}"
+    printf '%s\t%s\n' "Mode" "$([ "$INST" = 1 ] && echo "$(cget MODE) ($(T "conservé" "kept"))" || T "observation (rien n'est bloqué au départ)" "observation (nothing is blocked at first)")"
+} | tbl
 
 # =============================================================================
 part "C. Actions" "C. Actions"
