@@ -26,7 +26,7 @@
 import hashlib, ipaddress, json, os, re, socket, subprocess, sys, time, urllib.error, urllib.request
 from collections import Counter
 
-VERSION = '0.4.6'   # same number for the whole repository (file VERSION, tag v0.4.6)
+VERSION = '0.4.7'   # same number for the whole repository (file VERSION, tag v0.4.7)
 CONF = '/etc/cddos-feed-server/feed.conf'
 STATE = '/var/lib/cddos-feed-server'
 LOG = '/var/log/cddos-feed-server.log'
