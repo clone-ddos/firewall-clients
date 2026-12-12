@@ -401,12 +401,12 @@ if [ "$new" = 1 ]; then ok "configuration écrite : $CONF" "configuration writte
 else ok "configuration mise à jour : $CONF (mode conservé)" "configuration updated: $CONF (mode kept)"; fi
 MODE_NOW="$(cget MODE)"; [ -n "$URL" ] || MODE_NOW=unlinked
 case "$MODE_NOW" in
-    unlinked) ok "service installé, en attente du lien avec votre compte" "service installed, waiting for the link with your account";;
+    unlinked) warn "service installé" "service installed";;
     block) ok "service actif (relevé chaque minute), mode BLOCAGE" "service active (fetch every minute), BLOCK mode";;
     off)   warn "mode OFF : le service ne filtre rien (cddos-feed-server observe pour reprendre)" "OFF mode: the service filters nothing (cddos-feed-server observe to resume)";;
     *)     ok "service actif (relevé chaque minute), mode OBSERVATION : rien n'est bloqué" "service active (fetch every minute), OBSERVATION mode: nothing is blocked";;
 esac
-/usr/local/bin/cddos-feed-server status | sed 's/^/    /'
+/usr/local/bin/cddos-feed-server status | sed '1d; s/^/    /'   # line 1 (name and version) already in the title
 
 # commands to check the installation (shown at the end, install or update)
 checks() {

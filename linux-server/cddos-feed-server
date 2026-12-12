@@ -202,7 +202,7 @@ def status():
     print(f'cddos-feed-server {VERSION}' + (f' · update available: {latest} ({SETUP})' if latest and newer(latest, VERSION) else ' · up to date' if latest else ''))
     try: linked = bool(conf()['FEED_URL'])
     except SystemExit: linked = True
-    if not linked: print('installed, not linked to a clone-DDOS account: nothing is filtered — to link it: cddos-feed-server link'); return
+    if not linked: print('installed'); return
     out = nft('list', 'table', *T.split()).stdout
     if not out: print('not running (no table inet cddos_feed)'); return
     mode = 'block' if 'CDDOS_FEED_BLK' in out else 'observe'
