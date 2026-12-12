@@ -206,9 +206,10 @@ SCAN="$(scan)"
     printf '%s\t%s\t%s\t%s\t%s\n' "Proto" "Port" "$(T "Programme" "Program")" "$(T "Écoute sur" "Listens on")" "$(T "Joignable" "Reachable")"
     echo "$SCAN" | while read -r pr p n sc a; do
         [ -n "$pr" ] || continue
-        a="$( { printf '%s\n' $a | grep -vE "$PRIV"; printf '%s\n' $a | grep -E "$PRIV"; } | tr '\n' ' ')"   # public first
-        set -- $a; [ $# -gt 3 ] && a="$1,$2,$3 +$(( $# - 3 ))" || a="$(echo "$a" | tr ' ' ',')"
-        printf '%s\t%s\t%s\t%s\t%s\n' "$pr" "$p" "$n" "$a" "$([ "$sc" = pub ] && T "Internet" "internet" || T "réseau local" "local network")"
+        a="$( { printf '%s\n' $a | grep -vE "$PRIV"; printf '%s\n' $a | grep -E "$PRIV"; } | paste -sd' ' -)"   # public first
+        set -- $a; [ $# -gt 3 ] && a="$1,$2,$3 +$(( $# - 3 ))" || a="$(echo "$*" | tr ' ' ',')"
+        # behind a router (no public address): "internet" only if the router forwards the port to this machine
+        printf '%s\t%s\t%s\t%s\t%s\n' "$pr" "$p" "$n" "$a" "$([ "$sc" = pub ] && { [ -n "$PUBIP" ] && T "Internet" "internet" || T "si le routeur le redirige" "if the router forwards it"; } || T "réseau local" "local network")"
     done
 } | tbl
 
