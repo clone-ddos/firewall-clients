@@ -91,7 +91,7 @@ enrol() {
 
 # ── 1. system ────────────────────────────────────────────────────────────────
 say "1. Système" "1. System"
-. /etc/os-release 2>/dev/null || true
+PRETTY_NAME="$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-}")"   # in a subshell: os-release defines VERSION too
 ok "${PRETTY_NAME:-Linux inconnu}" "${PRETTY_NAME:-unknown Linux}"
 command -v systemctl >/dev/null && command -v journalctl >/dev/null || die "systemd est nécessaire" "systemd is required"
 PM=""; for p in dnf yum apt-get zypper; do command -v $p >/dev/null && { PM=$p; break; }; done

@@ -4,6 +4,13 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.5 — 2026-12-12
+
+- `linux-server/setup.sh`: after the inventory (0-5), straight to **"B. Ready to install cddos-feed"**: what will be done
+  (packages, device, install or update) and one question, or Q. No configuration question any more (allowlist = the
+  address you are connected from; settings later in the client application). Steps renamed C. Installation (6-8).
+- Fix (both setup scripts): `/etc/os-release` overwrote the script's `VERSION` (e.g. "update 0.2.1 → 10 (Coughlan)").
+
 ## 0.4.4 — 2026-12-12
 
 - `linux-server/setup.sh`: no more "ports to protect" question — choosing what clone-DDOS protects belongs to the

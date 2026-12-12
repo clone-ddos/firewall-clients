@@ -150,7 +150,7 @@ else
 fi
 
 title "1. Système" "1. System"
-. /etc/os-release 2>/dev/null || true
+PRETTY_NAME="$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-}")"   # in a subshell: os-release defines VERSION too
 PM=""; for p in dnf yum apt-get zypper; do command -v $p >/dev/null && { PM=$p; break; }; done
 need=()
 v_py="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
@@ -298,86 +298,42 @@ if [ -n "$ALLOW" ]; then ok "vous êtes connecté depuis $ALLOW" "you are connec
 else say "  (aucune adresse publique : connexion depuis le réseau local ou la console)" "  (no public address: connected from the local network or the console)"; fi
 
 # =============================================================================
-part "B. Choix" "B. Choices"
+part "B. Prêt à installer cddos-feed" "B. Ready to install cddos-feed"
 # =============================================================================
-# Ports: no question here (12/12/2026) — what clone-DDOS protects belongs to the client application's interface.
-# New installation: every port (empty = all: new incoming connections from listed addresses, whatever the port, so a
-# service added later is covered too). Update: the current configuration is kept. --tcp / --udp remain for experts.
-if [ "$INST" = 1 ]; then   # update: start from the current configuration, detected ports shown for comparison
-    [ "$FORCE_TCP" = 1 ] || { c="$(cget PORTS_TCP)"; TCP="${c:-$TCP}"; }
-    [ "$FORCE_UDP" = 1 ] || { c="$(cget PORTS_UDP)"; UDP="${c:-$UDP}"; }
-    c="$(cget ALLOW)"; ALLOW="${c:-$ALLOW}"
-    say "  valeurs proposées ci-dessous : celles de la configuration actuelle" "  values offered below: those of the current configuration"
+# No configuration question here (12/12/2026): what clone-DDOS protects is set in the client application.
+# New installation: every port (new incoming connections from listed addresses, whatever the port: a service added
+# later is covered too) and the address you are connected from never filtered. Update: current configuration kept.
+# --tcp / --udp remain for experts.
+if [ "$INST" = 1 ]; then
+    [ "$FORCE_TCP" = 1 ] || TCP="$(cget PORTS_TCP)"
+    [ "$FORCE_UDP" = 1 ] || UDP="$(cget PORTS_UDP)"
+    ALLOW="$(cget ALLOW)"
 fi
-
-# pick "question FR" "question EN" value kind -> PICK (asked again until valid; Enter = keep, Q = quit, - = empty)
-#   kind: tcp (ports) · udp (ports or none) · allow (addresses / networks, may be empty)
-valid() {
-    local v="$1" x
-    case "$2" in
-        udp) [ "$v" = none ] && return 0;&
-        tcp) [[ "$v" =~ ^[0-9]+(,[0-9]+)*$ ]] || return 1
-             for x in ${v//,/ }; do [ "$x" -ge 1 ] && [ "$x" -le 65535 ] || return 1; done;;
-        allow) [ -z "$v" ] && return 0
-             for x in ${v//,/ }; do [[ "$x" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$|^[0-9a-fA-F:]+:[0-9a-fA-F:]*(/[0-9]{1,3})?$ ]] || return 1; done;;
-    esac
-}
-pick() {
-    PICK="$3"
-    [ "$TTY" = 1 ] || return 0
-    local r shown="$3"
-    [ "$4" = udp ] && [ "$3" = none ] && shown="$(T "aucun" "none")"
-    [ "$4" = allow ] && [ -z "$3" ] && shown="$(T "vide" "empty")"
-    while :; do
-        printf '  ? %s [%s] ' "$(T "$1" "$2")" "$shown"
-        read -r r </dev/tty || r=""
-        isq "$r" && quit
-        r="$(echo "$r" | tr -d ' ')"
-        [ -z "$r" ] && r="$3"
-        [ "$4" = udp ] && case "$r" in aucun|none|non|no|0) r=none;; esac
-        [ "$4" = allow ] && [ "$r" = - ] && r=""
-        if valid "$r" "$4"; then PICK="$r"; return 0; fi
-        case "$4" in
-            tcp)   say "    ${R}✗ attendu : des numéros de port séparés par des virgules, ex. 22,80,443$N" "    ${R}✗ expected: port numbers separated by commas, e.g. 22,80,443$N";;
-            udp)   say "    ${R}✗ attendu : des numéros de port (ex. 53) ou « aucun »$N" "    ${R}✗ expected: port numbers (e.g. 53) or “none”$N";;
-            allow) say "    ${R}✗ attendu : des adresses ou réseaux séparés par des virgules, ex. 203.0.113.7,198.51.100.0/24$N" "    ${R}✗ expected: addresses or networks separated by commas, e.g. 203.0.113.7,198.51.100.0/24$N";;
-        esac
-    done
-}
-[ "$TTY" = 1 ] && say "  Pour chaque question : ${B}Entrée${N} garde la valeur entre crochets, ou tapez une autre valeur ; ${B}Q${N} quitte." \
-                      "  For each question: ${B}Enter${N} keeps the value in brackets, or type another value; ${B}Q${N} quits."
-
-title "Adresses jamais filtrées (liste blanche)" "Addresses never filtered (allowlist)"
-say "  Ces adresses ne sont jamais bloquées, même si elles figurent dans la liste. Mettez-y les vôtres (bureau," \
-    "  These addresses are never blocked, even if they are on the list. Put yours there (office, home,"
-say "  domicile, autre serveur) pour ne jamais vous fermer l'accès. Les réseaux privés (10.x, 192.168.x…) le sont toujours." \
-    "  other server) so that you never lock yourself out. Private ranges (10.x, 192.168.x…) always are."
-[ -n "$ALLOW" ] && { if [ "$INST" = 1 ]; then say "  Proposé : la configuration actuelle." "  Offered: the current configuration."
-                     else say "  Proposé : l'adresse depuis laquelle vous êtes connecté (tableau 5)." "  Offered: the address you are connected from (table 5)."; fi; }
-pick "Liste blanche (adresses ou réseaux séparés par des virgules, « - » pour vider)" "Allowlist (addresses or networks, comma-separated, “-” to empty)" "${ALLOW:-}" allow; ALLOW="$PICK"
-
-title "Récapitulatif" "Summary"
-{
-    printf '%s\t%s\n' "$(T "Choix" "Choice")" "$(T "Valeur" "Value")"
-    printf '%s\t%s\n' "$(T "Ports TCP protégés" "Protected TCP ports")" "${TCP:-$(T "tous" "all")}"
-    printf '%s\t%s\n' "$(T "Ports UDP protégés" "Protected UDP ports")" "$([ "$UDP" = none ] && T "aucun" "none" || echo "${UDP:-$(T "tous" "all")}")"
-    printf '%s\t%s\n' "$(T "Liste blanche" "Allowlist")" "${ALLOW:-$(T "vide" "empty")}"
-    printf '%s\t%s\n' "Mode" "$([ "$INST" = 1 ] && echo "$(cget MODE) ($(T "conservé" "kept"))" || T "observation (rien n'est bloqué au départ)" "observation (nothing is blocked at first)")"
-} | tbl
-
-# =============================================================================
-part "C. Actions" "C. Actions"
-# =============================================================================
+miss="${need[*]:-}"
+say "  Ce qui va être fait :" "  What will be done:"
+say "    6. paquets nécessaires : ${miss:-rien à installer}" "    6. required packages: ${miss:-nothing to install}"
+if [ -n "$IKEY" ]; then say "    7. équipement : l'actuel (clé …${IKEY: -6}) ou un autre" "    7. device: the current one (key …${IKEY: -6}) or another"
+else say "    7. inscription : la clé de l'équipement vous sera demandée (espace abonné › Équipements)" "    7. enrolment: you will be asked for the device key (subscriber area › Devices)"; fi
+if [ "$INST" = 1 ]; then say "    8. mise à jour ${IVER:-?} → $VERSION, configuration conservée (mode $(cget MODE))" "    8. update ${IVER:-?} → $VERSION, configuration kept (mode $(cget MODE))"
+else say "    8. installation en observation, sans liste : rien n'est bloqué" "    8. installation in observation mode, without a list: nothing is blocked"
+     say "       tous les ports surveillés ; jamais filtrée : ${ALLOW:-—} (réglages ensuite dans l'application)" \
+         "       every port watched; never filtered: ${ALLOW:-—} (settings later in the application)"; fi
+echo
 if [ "$DRY" = 1 ]; then
     say "  simulation terminée : rien n'a été modifié" "  dry run done: nothing was changed"
-    # chosen from the menu: the inventory and choices are done, the installation can follow right away
-    if [ "$MENU" = 1 ] && ask "Continuer avec l'installation, avec ces choix ?" "Go on with the installation, with these choices?"; then DRY=0
+    # chosen from the menu: the inventory is done, the installation can follow right away
+    if [ "$MENU" = 1 ] && ask "Installer cddos-feed maintenant ?" "Install cddos-feed now?"; then DRY=0
     else
         [ "$MENU" = 1 ] || say "  pour installer : relancez sans --dry-run" "  to install: run again without --dry-run"
         exit 0
     fi
+else
+    ask "Prêt à installer cddos-feed ?" "Ready to install cddos-feed?" || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
 fi
 
+# =============================================================================
+part "C. Installation" "C. Installation"
+# =============================================================================
 # ── 6. missing packages ──────────────────────────────────────────────────────
 title "6. Paquets nécessaires" "6. Required packages"
 if [ ${#need[@]} -gt 0 ]; then
@@ -399,8 +355,6 @@ nft add table inet cddos_setup_test 2>/dev/null && nft delete table inet cddos_s
 # The device then starts WITHOUT a list: its first report (machine name + address) shows in the subscriber area,
 # where the subscriber validates it ("is this really my machine?") and activates the list.
 title "7. Inscription de l'équipement" "7. Device enrolment"
-ask "Toutes les vérifications sont faites. Passer à l'inscription et à l'installation ?" "Every check is done. Go on with enrolment and installation?" \
-    || { say "  annulé : rien n'a été installé" "  cancelled: nothing was installed"; exit 0; }
 k="$KEY"
 if [ -z "$k" ] && [ -n "$IKEY" ]; then
     ask "Garder l'équipement actuel (clé …${IKEY: -6}) ?" "Keep the current device (key …${IKEY: -6})?" && k="$IKEY"
