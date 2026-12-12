@@ -4,6 +4,12 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.4 — 2026-12-12
+
+- `linux-server/setup.sh`: no more "ports to protect" question — choosing what clone-DDOS protects belongs to the
+  client application. New installation: every port (new incoming connections from listed addresses, whatever the
+  port, so a service added later is covered). Update: current configuration kept. `--tcp` / `--udp` remain.
+
 ## 0.4.3 — 2026-12-12
 
 - `linux-server/setup.sh`, part B rewritten: each choice explained (what protected ports and the allowlist do, what is

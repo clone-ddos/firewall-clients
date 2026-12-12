@@ -300,18 +300,15 @@ else say "  (aucune adresse publique : connexion depuis le réseau local ou la c
 # =============================================================================
 part "B. Choix" "B. Choices"
 # =============================================================================
-[ "$FORCE_TCP" = 1 ] || TCP="$(echo "$SCAN" | awk '$1=="TCP" && $4=="pub" {print $2}' | sort -n -u | paste -sd, -)"
-[ "$FORCE_UDP" = 1 ] || UDP="$(echo "$SCAN" | awk '$1=="UDP" && $4=="pub" {print $2}' | sort -n -u | paste -sd, -)"
-[ -n "$TCP" ] || TCP=22
-[ -n "$UDP" ] || UDP=none
+# Ports: no question here (12/12/2026) — what clone-DDOS protects belongs to the client application's interface.
+# New installation: every port (empty = all: new incoming connections from listed addresses, whatever the port, so a
+# service added later is covered too). Update: the current configuration is kept. --tcp / --udp remain for experts.
 if [ "$INST" = 1 ]; then   # update: start from the current configuration, detected ports shown for comparison
-    say "  ports détectés sur la machine : TCP $TCP · UDP $UDP" "  ports detected on the machine: TCP $TCP · UDP $UDP"
     [ "$FORCE_TCP" = 1 ] || { c="$(cget PORTS_TCP)"; TCP="${c:-$TCP}"; }
     [ "$FORCE_UDP" = 1 ] || { c="$(cget PORTS_UDP)"; UDP="${c:-$UDP}"; }
     c="$(cget ALLOW)"; ALLOW="${c:-$ALLOW}"
     say "  valeurs proposées ci-dessous : celles de la configuration actuelle" "  values offered below: those of the current configuration"
 fi
-lan="$(echo "$SCAN" | awk '$4=="lan" {printf "%s%s/%s (%s)", (n++?", ":""), $2, $1, $3}')"
 
 # pick "question FR" "question EN" value kind -> PICK (asked again until valid; Enter = keep, Q = quit, - = empty)
 #   kind: tcp (ports) · udp (ports or none) · allow (addresses / networks, may be empty)
@@ -350,17 +347,6 @@ pick() {
 [ "$TTY" = 1 ] && say "  Pour chaque question : ${B}Entrée${N} garde la valeur entre crochets, ou tapez une autre valeur ; ${B}Q${N} quitte." \
                       "  For each question: ${B}Enter${N} keeps the value in brackets, or type another value; ${B}Q${N} quits."
 
-title "Ports à protéger" "Ports to protect"
-say "  Sur ces ports, une connexion venant d'une adresse de la liste clone-DDOS est notée (mode observation)" \
-    "  On these ports, a connection coming from an address of the clone-DDOS list is logged (observation mode)"
-say "  puis refusée (mode blocage). Les autres ports et le trafic sortant ne sont jamais touchés." \
-    "  then refused (block mode). Other ports and outgoing traffic are never touched."
-if [ "$INST" = 1 ]; then say "  Proposé : la configuration actuelle." "  Offered: the current configuration."
-else say "  Proposé : les ports de vos services joignables depuis Internet (tableau 4)." "  Offered: the ports of your services reachable from the internet (table 4)."; fi
-pick "Ports TCP (ex. 22,80,443)" "TCP ports (e.g. 22,80,443)" "$TCP" tcp; TCP="$PICK"
-pick "Ports UDP (ex. 53, ou « aucun »)" "UDP ports (e.g. 53, or “none”)" "$UDP" udp; UDP="$PICK"
-[ -n "$lan" ] && say "  Non proposés, car seulement sur le réseau local : $lan" "  Not offered, as local network only: $lan"
-
 title "Adresses jamais filtrées (liste blanche)" "Addresses never filtered (allowlist)"
 say "  Ces adresses ne sont jamais bloquées, même si elles figurent dans la liste. Mettez-y les vôtres (bureau," \
     "  These addresses are never blocked, even if they are on the list. Put yours there (office, home,"
@@ -373,8 +359,8 @@ pick "Liste blanche (adresses ou réseaux séparés par des virgules, « - » po
 title "Récapitulatif" "Summary"
 {
     printf '%s\t%s\n' "$(T "Choix" "Choice")" "$(T "Valeur" "Value")"
-    printf '%s\t%s\n' "$(T "Ports TCP protégés" "Protected TCP ports")" "$TCP"
-    printf '%s\t%s\n' "$(T "Ports UDP protégés" "Protected UDP ports")" "$([ "$UDP" = none ] && T "aucun" "none" || echo "$UDP")"
+    printf '%s\t%s\n' "$(T "Ports TCP protégés" "Protected TCP ports")" "${TCP:-$(T "tous" "all")}"
+    printf '%s\t%s\n' "$(T "Ports UDP protégés" "Protected UDP ports")" "$([ "$UDP" = none ] && T "aucun" "none" || echo "${UDP:-$(T "tous" "all")}")"
     printf '%s\t%s\n' "$(T "Liste blanche" "Allowlist")" "${ALLOW:-$(T "vide" "empty")}"
     printf '%s\t%s\n' "Mode" "$([ "$INST" = 1 ] && echo "$(cget MODE) ($(T "conservé" "kept"))" || T "observation (rien n'est bloqué au départ)" "observation (nothing is blocked at first)")"
 } | tbl
