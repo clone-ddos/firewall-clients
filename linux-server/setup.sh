@@ -425,7 +425,9 @@ checks() {
     say "  Et dans l'espace abonné : ligne de l'équipement, « dernier relevé » et « état remonté »." \
         "  And in the subscriber area: the device row, “last fetch” and “reported status”."
 }
-say "  ${B}cddos${N} : $(T "voir ce qui se passe sur ce serveur (pare-feu, ports, tentatives, clone-DDOS) — rien n'est modifié, rien n'est envoyé" "see what is happening on this server (firewall, ports, attempts, clone-DDOS) — nothing is changed, nothing is sent")"
+echo
+say "  ${B}cddos${N} : voir ce qui se passe sur ce serveur (pare-feu, ports, tentatives, clone-DDOS) — rien n'est modifié, rien n'est envoyé" \
+    "  ${B}cddos${N}: see what is happening on this server (firewall, ports, attempts, clone-DDOS) — nothing is changed, nothing is sent"
 if [ -n "$k" ] && [ "$k" = "$IKEY" ]; then
     title "Terminé" "Done"
     ok "mise à jour faite, même équipement : rien à valider dans l'espace abonné" "update done, same device: nothing to validate in the subscriber area"
