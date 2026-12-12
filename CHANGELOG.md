@@ -4,6 +4,12 @@ One version number for the whole repository (file `VERSION`, git tag `vX.Y.Z`). 
 to the latest published tag: the commands shown in the clone-DDOS subscriber area use it. `main` is work in progress.
 Each `setup.sh` downloads the files of its own tag, so the script and the software it installs always match.
 
+## 0.4.7 — 2026-12-12
+
+- `linux-server/setup.sh`: language chosen first (1 Français / 2 English, default = system language; `--lang`).
+  No "inventory only" entry in the menu any more: every run starts with the inventory and asks before installing,
+  so it can always be stopped (Q). "Not installed yet" shown as a notice (!), like the other notices.
+
 ## 0.4.6 — 2026-12-12
 
 - `linux-server/setup.sh` menu: 1 install / update the **light edition** (interface in the terminal, over SSH),

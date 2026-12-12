@@ -20,7 +20,7 @@
 #  Then validate the device in your subscriber area: its list is loaded at the next fetch.
 #  After a day or two:  cddos-feed-server block   (back: cddos-feed-server observe / off)
 #
-#  Options:  --dry-run (inventory only, change nothing) · --yes (no questions) · --key <device key>
+#  Options:  --lang fr|en · --ui light|web · --yes (no questions) · --key <device key> · --dry-run (tests: inventory only)
 #            --tcp 22,443 / --udp 53|none (force the ports instead of detecting them)
 # =============================================================================
 {   # whole script in one block: a truncated download (curl | bash) is never run half-way
@@ -30,9 +30,10 @@ VERSION="0.4.6"   # same number for the whole repository (file VERSION, tag v0.4
 # --ref main : take them from the work-in-progress branch instead (tests).
 REF="v$VERSION"
 RAW="https://raw.githubusercontent.com/clone-ddos/firewall-clients/$REF/linux-server"
-URL=""; KEY=""; REF_ARG=""; UI=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
+URL=""; KEY=""; REF_ARG=""; UI=""; LNG=""; DRY=0; YES=0; TCP=""; UDP=""; FORCE_TCP=0; FORCE_UDP=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; shift;;
+    --lang) LNG="$2"; shift 2;;   # fr | en
     --ui) UI="$2"; shift 2;;   # light (terminal) | web (terminal + local web page)
     --ref) REF_ARG="$2"; shift 2;;
     --version) echo "0.4.0"; exit 0;;
@@ -41,11 +42,11 @@ while [ $# -gt 0 ]; do case "$1" in
     --udp) UDP="$2"; FORCE_UDP=1; shift 2;;
     --key) KEY="$2"; shift 2;;
     https://*|[0-9a-f]*) KEY="$1"; shift;;   # older commands: key or URL as argument
-    *) echo "usage: setup.sh [--dry-run] [--yes] [--ui light|web] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
+    *) echo "usage: setup.sh [--lang fr|en] [--yes] [--ui light|web] [--key <device key>] [--tcp 22,443] [--udp 53|none]"; exit 2;; esac; done
 [ -n "$REF_ARG" ] && { REF="$REF_ARG"; RAW="${RAW%/*}"; RAW="${RAW%/*}/$REF/linux-server"; }
 
 # ── output helpers ───────────────────────────────────────────────────────────
-case "${LANG:-}${LC_ALL:-}" in fr*|*fr_*) FR=1;; *) FR=0;; esac
+case "${LNG:-${LANG:-}${LC_ALL:-}}" in fr*|*fr_*) FR=1;; *) FR=0;; esac   # default: --lang, else the system language
 T()    { if [ "$FR" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }   # pick the text of the user's language
 say()  { T "$1" "$2"; echo; }
 # colours (only on a terminal): green = ok, yellow = warning, red = error / missing, grey = not present
@@ -94,6 +95,17 @@ PRIV='^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[0
 scope() { if echo "$1" | grep -qE "$PRIV"; then T "privée" "private"; else printf '%s' "$G$(T "publique" "public")$N"; fi; }
 
 [ -t 1 ] && printf '\033[H\033[2J\033[3J'   # clear the screen (and scrollback) on a terminal only
+# language, first question of the script (on a terminal, unless --lang / --yes)
+if [ "$TTY" = 1 ] && [ -z "$LNG" ]; then
+    d=$([ "$FR" = 1 ] && echo 1 || echo 2)
+    printf '%sclone-DDOS%s — Langue / Language :  %s1%s Français   %s2%s English   %sQ%s quitter / quit\n' "$B" "$N" "$B" "$N" "$B" "$N" "$B" "$N"
+    while :; do
+        printf '  ? [%s] ' "$d"; read -r c </dev/tty || c=""
+        isq "$c" && { echo "  quit"; exit 0; }
+        case "${c:-$d}" in 1|fr|FR) FR=1; break;; 2|en|EN) FR=0; break;; esac
+    done
+    printf '\033[H\033[2J\033[3J'
+fi
 printf '%sclone-DDOS — %s%s\n' "$B" "$(T "installation de la protection du serveur" "server protection setup") v$VERSION$([ "$REF" = "v$VERSION" ] || echo " ($REF)")" "$N"
 [ "$(id -u)" = 0 ] || die "lancez la commande en root (sudo -i, puis recommencez)" "run the command as root (sudo -i, then try again)"
 
@@ -115,15 +127,13 @@ if [ "$DRY" = 0 ] && [ "$TTY" = 1 ]; then
         "  ${B}1${N}  $m1 cddos-feed — light edition: interface in the terminal (SSH)$soon"
     say "  ${B}2${N}  $m1 cddos-feed — version web : terminal + page web locale (tunnel SSH)$soon" \
         "  ${B}2${N}  $m1 cddos-feed — web edition: terminal + local web page (SSH tunnel)$soon"
-    say "  ${B}3${N}  État des lieux seulement (simulation : rien n'est modifié)" \
-        "  ${B}3${N}  Inventory only (dry run: nothing is changed)"
     say "  ${B}Q${N}  Quitter" "  ${B}Q${N}  Quit"
     d=1; [ "$UI" = web ] && d=2
     while :; do
         printf '  ? %s ' "$(T "Votre choix [$d] :" "Your choice [$d]:")"
         read -r c </dev/tty || c=""
         isq "$c" && quit
-        case "${c:-$d}" in 1) UI=light; break;; 2) UI=web; break;; 3) DRY=1; break;; esac
+        case "${c:-$d}" in 1) UI=light; break;; 2) UI=web; break;; esac
     done
 fi
 [ "$DRY" = 1 ] && say "(simulation : état des lieux seulement, rien ne sera modifié)" "(dry run: inventory only, nothing will be changed)"
@@ -157,7 +167,7 @@ if [ -f "$CONF" ] || [ -x /usr/local/bin/cddos-feed-server ]; then
     warn "déjà installé : relancer le script fait une MISE À JOUR (logiciel remplacé, configuration et équipement conservés)" \
          "already installed: running the script again is an UPDATE (software replaced, configuration and device kept)"
 else
-    ok "pas encore installé : installation complète" "not installed yet: full installation"
+    warn "pas encore installé : installation complète" "not installed yet: full installation"
 fi
 
 title "1. Système" "1. System"
